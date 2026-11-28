@@ -4,10 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#0f1419">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chess Trainer">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Chess Trainer</title>
-<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/styles.css?v=8">
 <script type="importmap">
-{ "imports": { "chess.js": "/static/vendor/chess.js" } }
+{ "imports": { "chess.js": "/static/vendor/chess.js?v=2" } }
 </script>
 </head>
 <body>
@@ -28,7 +32,7 @@
       <div class="layout-split">
         <div>
           <div class="board-wrap">
-            <canvas id="board-canvas"></canvas>
+            <div id="board-2d" class="board-2d"></div>
             <div id="feedback" class="feedback">
               <div class="verdict ok" id="verdict">Move</div>
               <div id="feedback-text">Your turn. Make a move.</div>
@@ -108,7 +112,6 @@
   <button class="btn" id="chat-send">Send</button>
 </div>
 
-<script src="/static/vendor/three.min.js"></script>
-<script type="module" src="/static/app.js"></script>
+<script type="module" src="/static/app.js?v=9"></script>
 </body>
 </html>

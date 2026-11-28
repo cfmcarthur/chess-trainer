@@ -168,8 +168,9 @@ def rating():
 def games():
     if request.method == 'GET':
         with db() as c:
-            rows = c.execute('SELECT id, date, opponent, result, rating_after, rating_before, moves, fen FROM games ORDER BY date DESC LIMIT 100').fetchall()
-            cols = [d[0] for d in c.execute('PRAGMA table_info(games)').fetchall()]
+            cur = c.execute('SELECT id, date, opponent, result, rating_after, rating_before, moves, fen FROM games ORDER BY date DESC LIMIT 100')
+            cols = [d[0] for d in cur.description]
+            rows = cur.fetchall()
             return jsonify({'games': [dict(zip(cols, r)) for r in rows]})
     body = request.get_json(silent=True) or {}
     result = body.get('result')

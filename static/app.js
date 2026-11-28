@@ -33,6 +33,7 @@ const state = {
   puzzleSolved: false,
   puzzleAttempts: 0,
 };
+window.__state = state;
 
 // ---------- routing ----------
 function route() {
@@ -47,184 +48,127 @@ function route() {
 window.addEventListener('hashchange', route);
 window.addEventListener('load', () => { route(); initBoard(); resetGame(); initEngine(); initChat(); initPuzzlesData(); });
 
-// ---------- 3D board ----------
-let scene, camera, renderer, boardGroup, pieceMeshes = [], tiles = [], boardSize = 1;
-const SQ = 1 / 8;
+// ---------- 2D board ----------
+const GLYPHS_WHITE = { p:'♙', r:'♖', n:'♘', b:'♗', q:'♕', k:'♔' };
+const GLYPHS_BLACK = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
+let selectedSquare = null;
 
 function initBoard() {
-  const canvas = $('#board-canvas');
-  if (!canvas) return;
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-  scene = new THREE.Scene();
-  scene.background = null;
-
-  camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-  camera.position.set(0, 1.9, 2.2);
-  camera.lookAt(0, 0, 0);
-
-  const key = new THREE.DirectionalLight(0xffffff, 1.35);
-  key.position.set(2, 4, 2);
-  key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024);
-  key.shadow.camera.left = -2; key.shadow.camera.right = 2;
-  key.shadow.camera.top = 2; key.shadow.camera.bottom = -2;
-  scene.add(key);
-  scene.add(new THREE.AmbientLight(0x8899aa, 0.75));
-
-  boardGroup = new THREE.Group();
-  scene.add(boardGroup);
-
-  buildBoardTiles();
-  resizeBoard();
-  window.addEventListener('resize', resizeBoard);
-  animate();
+  renderBoard();
 }
 
-function buildBoardTiles() {
-  // clear old
-  for (const t of tiles) boardGroup.remove(t);
-  tiles = [];
-  const gap = 0.012;
-  const size = 1 / 8 - gap;
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const light = (r + c) % 2 === 0;
-      const geo = new THREE.BoxGeometry(size, 0.06, size);
-      const mat = new THREE.MeshStandardMaterial({
-        color: light ? COLORS.light3d : COLORS.dark3d,
-        roughness: 0.85, metalness: 0.05,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      const x = (c - 3.5) * (1 / 8);
-      const z = (r - 3.5) * (1 / 8);
-      mesh.position.set(x, -0.03, z);
-      mesh.receiveShadow = true;
-      mesh.userData = { r, c, light };
-      boardGroup.add(mesh);
-      tiles.push(mesh);
-    }
+function squareName(file, rank) {
+  return String.fromCharCode(97 + file) + (rank + 1);
+}
+
+function currentDisplayedGame() {
+  const g = new Chess();
+  for (let i = 0; i < state.viewIndex; i++) {
+    const mv = state.history[i];
+    if (mv) g.move({ from: mv.from, to: mv.to, promotion: mv.promotion });
   }
-  // base frame
-  const frameGeo = new THREE.BoxGeometry(1.02, 0.08, 1.02);
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a2118, roughness: 0.6, metalness: 0.2 });
-  const frame = new THREE.Mesh(frameGeo, frameMat);
-  frame.position.y = -0.08;
-  frame.receiveShadow = true;
-  boardGroup.add(frame);
-}
-
-function resizeBoard() {
-  const canvas = $('#board-canvas');
-  if (!canvas || !renderer) return;
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  if (w === 0 || h === 0) return;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-}
-
-function animate() {
-  requestAnimationFrame(animate);
-  if (renderer && scene && camera) {
-    renderer.render(scene, camera);
-  }
-}
-
-// ---------- 3D pieces ----------
-function makePiece(type, color) {
-  const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({
-    color: color === 'w' ? COLORS.white : COLORS.black,
-    roughness: 0.35, metalness: 0.15,
-  });
-  const accent = new THREE.MeshStandardMaterial({ color: COLORS.accent, roughness: 0.5 });
-  const s = 1 / 8;
-
-  const add = (geo, x = 0, y = 0, z = 0) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    group.add(m);
-    return m;
-  };
-
-  switch (type) {
-    case 'p':
-      add(new THREE.CylinderGeometry(0.035, 0.05, 0.06, 16), 0, 0.03, 0);
-      add(new THREE.SphereGeometry(0.035, 16, 12), 0, 0.075, 0);
-      break;
-    case 'r':
-      add(new THREE.CylinderGeometry(0.045, 0.06, 0.1, 16), 0, 0.05, 0);
-      add(new THREE.BoxGeometry(0.1, 0.05, 0.1), 0, 0.125, 0);
-      break;
-    case 'n':
-      add(new THREE.CylinderGeometry(0.04, 0.055, 0.09, 16), 0, 0.045, 0);
-      add(new THREE.ConeGeometry(0.04, 0.09, 8), 0, 0.135, 0);
-      add(new THREE.SphereGeometry(0.025, 12, 8), 0, 0.185, 0);
-      break;
-    case 'b':
-      add(new THREE.CylinderGeometry(0.035, 0.055, 0.07, 16), 0, 0.035, 0);
-      add(new THREE.ConeGeometry(0.05, 0.11, 16), 0, 0.125, 0);
-      add(new THREE.SphereGeometry(0.022, 12, 8), 0, 0.185, 0);
-      break;
-    case 'q':
-      add(new THREE.CylinderGeometry(0.04, 0.06, 0.08, 16), 0, 0.04, 0);
-      add(new THREE.CylinderGeometry(0.028, 0.042, 0.09, 16), 0, 0.125, 0);
-      add(new THREE.SphereGeometry(0.026, 12, 8), 0, 0.185, 0);
-      add(new THREE.SphereGeometry(0.014, 8, 8), 0, 0.215, 0);
-      break;
-    case 'k':
-      add(new THREE.CylinderGeometry(0.04, 0.055, 0.08, 16), 0, 0.04, 0);
-      add(new THREE.CylinderGeometry(0.026, 0.04, 0.09, 16), 0, 0.125, 0);
-      add(new THREE.SphereGeometry(0.024, 12, 8), 0, 0.185, 0);
-      add(new THREE.CylinderGeometry(0.008, 0.008, 0.045, 8), 0, 0.225, 0);
-      add(new THREE.CylinderGeometry(0.008, 0.008, 0.045, 8), 0, 0.225, 0).rotation.z = Math.PI / 2;
-      break;
-  }
-  return group;
-}
-
-function squareTo3D(file, rank) {
-  // file 0-7 (a-h), rank 0-7 (1-8)
-  const x = (file - 3.5) * (1 / 8);
-  const z = (3.5 - rank) * (1 / 8);  // rank 0 (white home) at bottom (+z)
-  return { x, z };
+  return g;
 }
 
 function renderBoard() {
-  // remove old pieces
-  for (const m of pieceMeshes) boardGroup.remove(m);
-  pieceMeshes = [];
+  const el = $('#board-2d');
+  if (!el) return;
+  const g = currentDisplayedGame();
+  const board = g.board(); // board[row][col], row 0 = rank 8, col 0 = file a
+  const flipped = state.orientation === 'b';
+  const lastMove = state.viewIndex > 0 ? state.history[state.viewIndex - 1] : null;
 
-  const game = new Chess(state.game.fen());
-  // replay up to viewIndex
-  for (let i = 0; i < state.viewIndex; i++) {
-    const mv = state.history[i];
-    if (mv) game.move({ from: mv.from, to: mv.to, promotion: mv.promotion });
+  let hints = [];
+  if (selectedSquare) {
+    const from = squareName(selectedSquare.file, selectedSquare.rank);
+    const moves = g.moves({ verbose: true });
+    hints = moves.filter(m => m.from === from).map(m => m.to);
   }
 
-  const board = game.board();
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const cell = board[r][c];
-      if (!cell) continue;
-      const piece = makePiece(cell.type, cell.color);
-      const file = c;          // 0 = a
-      const rank = 7 - r;      // 0 = rank 1
-      const { x, z } = squareTo3D(file, rank);
-      // orientation flip
-      const fx = state.orientation === 'w' ? x : -x;
-      const fz = state.orientation === 'w' ? z : -z;
-      piece.position.set(fx, 0, fz);
-      piece.userData = { file: state.orientation === 'w' ? file : 7 - file, rank: state.orientation === 'w' ? rank : 7 - rank, type: cell.type, color: cell.color, cell };
-      boardGroup.add(piece);
-      pieceMeshes.push(piece);
+  let html = '';
+  for (let displayRow = 0; displayRow < 8; displayRow++) {
+    for (let displayCol = 0; displayCol < 8; displayCol++) {
+      // orientation 'w': white at bottom, top = rank 8 (row 0), left = file a (col 0)
+      // orientation 'b': black at bottom, top = rank 1 (row 7), left = file h (col 7)
+      const row = flipped ? 7 - displayRow : displayRow;
+      const col = flipped ? 7 - displayCol : displayCol;
+      const file = col;
+      const rank = 7 - row;
+      const light = (row + col) % 2 === 0;
+      const cell = board[row][col];
+      const sqName = squareName(file, rank);
+      const isSelected = selectedSquare && selectedSquare.file === file && selectedSquare.rank === rank;
+      const isLastMove = lastMove && (lastMove.from === sqName || lastMove.to === sqName);
+      const isHint = hints.includes(sqName);
+      const occupied = !!cell;
+
+      let glyph = '';
+      if (cell) {
+        const isWhite = cell.color === 'w';
+        const g2 = isWhite ? GLYPHS_WHITE[cell.type] : GLYPHS_BLACK[cell.type];
+        glyph = `<span class="glyph ${isWhite ? 'white' : 'black'}">${g2}</span>`;
+      }
+
+      // coordinate labels on edge squares
+      let coord = '';
+      if (displayCol === 0) coord += `<span class="coord rank">${rank + 1}</span>`;
+      if (displayRow === 7) coord += `<span class="coord file">${String.fromCharCode(97 + file)}</span>`;
+
+      const classes = ['sq', light ? 'light' : 'dark'];
+      if (isSelected) classes.push('sel');
+      if (isLastMove) classes.push('last-move');
+      if (isHint) classes.push('hint');
+      if (isHint && occupied) classes.push('occupied');
+
+      html += `<div class="${classes.join(' ')}" data-file="${file}" data-rank="${rank}">${glyph}${coord}</div>`;
     }
   }
+  el.innerHTML = html;
+
+  el.querySelectorAll('.sq').forEach(sq => {
+    sq.addEventListener('click', () => {
+      const file = parseInt(sq.dataset.file, 10);
+      const rank = parseInt(sq.dataset.rank, 10);
+      handleSquareClick(file, rank);
+    });
+  });
+}
+
+function handleSquareClick(file, rank) {
+  const g = currentDisplayedGame();
+  const sqName = squareName(file, rank);
+  const board = g.board();
+  const row = 7 - rank, col = file;
+  const cell = board[row][col];
+
+  if (selectedSquare) {
+    const from = squareName(selectedSquare.file, selectedSquare.rank);
+    if (from === sqName) { selectedSquare = null; renderBoard(); return; }
+    const moved = attemptMove(from, sqName);
+    if (moved) { selectedSquare = null; renderBoard(); return; }
+    // failed move — if clicked a user piece, switch selection
+    if (cell && cell.color === g.turn()) { selectedSquare = { file, rank }; renderBoard(); return; }
+    selectedSquare = null; renderBoard(); return;
+  }
+
+  if (cell && cell.color === g.turn()) {
+    selectedSquare = { file, rank };
+    renderBoard();
+  }
+}
+
+function attemptMove(from, to) {
+  const g = new Chess(currentFen());
+  const moves = g.moves({ verbose: true });
+  const match = moves.find(m => m.from === from && m.to === to);
+  if (!match) {
+    const promo = moves.find(m => m.from === from && m.to === to && m.promotion);
+    if (promo) { makeMove(from, to, 'q'); return true; }
+    return false;
+  }
+  const isPromo = match.flags && match.flags.includes('p');
+  makeMove(from, to, isPromo ? 'q' : undefined);
+  return true;
 }
 
 // ---------- engine ----------
@@ -239,14 +183,16 @@ function initEngine() {
   } catch (err) {
     console.error('Engine init failed', err);
   }
+
 }
 
 let pendingBest = null;
-let bestMoveResolved = false;
+let engineBusy = false;
+let engineQueue = [];
+
 function handleEngineOutput(line) {
   if (!line) return;
   if (line.startsWith('info')) {
-    // parse: info depth X seldepth Y multipv 1 score cp N
     const mDepth = line.match(/depth (\d+)/);
     const mCp = line.match(/score cp (-?\d+)/);
     const mMate = line.match(/score mate (-?\d+)/);
@@ -262,44 +208,51 @@ function handleEngineOutput(line) {
     const parts = line.trim().split(/\s+/);
     const move = parts[1] === '(none)' ? null : parts[1];
     state.lastBestMove = move;
-    bestMoveResolved = true;
   }
 }
 
-function engineAnalyze(fen, depth, onDone) {
-  return new Promise((resolve) => {
-    if (!state.engine) { onDone({ cp: null, best: null }); return; }
-    bestMoveResolved = false;
-    state.engineBusy = true;
-    state.engine.postMessage('position fen ' + fen);
-    state.engine.postMessage('go depth ' + depth);
-    const start = Date.now();
-    const poll = setInterval(() => {
-      if (bestMoveResolved || Date.now() - start > 30000) {
-        clearInterval(poll);
-        state.engineBusy = false;
-        resolve({ cp: state.lastEval ? state.lastEval.cp : null, best: state.lastBestMove });
-      }
-    }, 100);
-  });
+// Serialized engine call: at most one 'go' in flight.
+// Resolves with { cp, best } when the engine reports a bestmove (or on timeout).
+function engineCall(fen, depth, onDone) {
+  engineQueue.push({ fen, depth, onDone });
+  drainEngineQueue();
 }
 
-function engineBestMove(fen, depth) {
-  return new Promise((resolve) => {
-    if (!state.engine) { resolve(null); return; }
-    bestMoveResolved = false;
-    state.engineBusy = true;
-    state.engine.postMessage('position fen ' + fen);
-    state.engine.postMessage('go depth ' + depth);
-    const start = Date.now();
-    const poll = setInterval(() => {
-      if (bestMoveResolved || Date.now() - start > 30000) {
-        clearInterval(poll);
-        state.engineBusy = false;
-        resolve(state.lastBestMove);
-      }
-    }, 100);
-  });
+function drainEngineQueue() {
+  if (engineBusy) return;
+  const job = engineQueue.shift();
+  if (!job) return;
+  if (!state.engine) { if (job.onDone) job.onDone(null, null); drainEngineQueue(); return; }
+
+  engineBusy = true;
+  state.lastBestMove = null;
+  state.lastEval = null;
+
+  const start = Date.now();
+  let settled = false;
+  const poll = setInterval(() => {
+    if (settled) return;
+    // Fresh bestmove (non-null after reset) or timeout
+    if (state.lastBestMove !== null || Date.now() - start > 60000) {
+      settled = true;
+      clearInterval(poll);
+      engineBusy = false;
+      const cp = state.lastEval ? state.lastEval.cp : null;
+      const best = state.lastBestMove;
+      if (job.onDone) job.onDone(cp, best);
+      drainEngineQueue();
+    }
+  }, 100);
+
+  try {
+    state.engine.postMessage('position fen ' + job.fen);
+    state.engine.postMessage('go depth ' + job.depth);
+  } catch (err) {
+    clearInterval(poll);
+    engineBusy = false;
+    if (job.onDone) job.onDone(null, null);
+    drainEngineQueue();
+  }
 }
 
 // ---------- difficulty ----------
@@ -332,14 +285,13 @@ function resetGame() {
   updateRatingSummary();
 }
 
-async function makeMove(from, to, promotion) {
+function makeMove(from, to, promotion) {
   const g = new Chess(currentFen());
   const move = g.move({ from, to, promotion: promotion || 'q' });
   if (!move) return false;
 
   // apply to real history
   const real = new Chess(state.game.fen());
-  // find the move at viewIndex in real history
   const newHistory = state.history.slice(0, state.viewIndex);
   const realMove = real.move({ from, to, promotion: promotion || 'q' });
   if (!realMove) return false;
@@ -352,117 +304,103 @@ async function makeMove(from, to, promotion) {
   renderMoveList();
   renderFeedback();
 
-  // feedback for the user's move
-  await analyzeAndFeedback(realMove, newHistory);
-  // then engine reply
-  await engineReply();
+  // Fire feedback and engine reply in the background — the board stays responsive.
+  analyzeAndFeedback(realMove, newHistory);
+  engineReply();
+  return true;
 }
 
-async function analyzeAndFeedback(realMove, history) {
+function analyzeAndFeedback(realMove, history) {
   const g = new Chess();
   for (let i = 0; i < history.length; i++) g.move({ from: history[i].from, to: history[i].to, promotion: history[i].promotion });
 
-  // evaluate before the move (if any) and after
-  const fenBefore = history.length >= 2 ? (() => {
-    const b = new Chess();
-    for (let i = 0; i < history.length - 1; i++) b.move({ from: history[i].from, to: history[i].to, promotion: history[i].promotion });
-    return b.fen();
-  })() : null;
-
   const fenAfter = g.fen();
-  const bestMove = await engineBestMove(fenBefore || fenAfter, LEVELS[state.level].depth);
-  const evalAfter = await engineAnalyze(fenAfter, LEVELS[state.level].depth);
-
-  const cp = evalAfter.cp;
-  // Determine if the move was good: compare eval before vs after
-  let verdict = 'ok', text = '';
+  const depth = LEVELS[state.level].depth;
   const userColor = realMove.color;
-  const sign = userColor === 'w' ? 1 : -1;
 
-  if (fenBefore) {
-    const evalBefore = await engineAnalyze(fenBefore, LEVELS[state.level].depth);
-    const cpBefore = evalBefore.cp;
-    if (cp !== null && cpBefore !== null) {
-      const loss = (sign * (cp - cpBefore)); // positive = worse for user
-      // Actually sign: user color perspective. cp is from white's perspective.
-      const beforeWhite = cpBefore;
-      const afterWhite = cp;
-      const userGain = userColor === 'w' ? afterWhite - beforeWhite : beforeWhite - afterWhite;
-      if (userGain > 80) { verdict = 'good'; text = `Strong move — it improved your position by about ${Math.round(userGain / 100)} pawns.`; }
-      else if (userGain > 0) { verdict = 'ok'; text = `Reasonable move. Slight improvement (${Math.round(userGain / 100)} pawns).`; }
-      else if (userGain > -80) { verdict = 'ok'; text = `A little weak — roughly ${Math.round(-userGain / 100)} pawns worse than the best.`; }
-      else { verdict = 'bad'; text = `A mistake — it cost about ${Math.round(-userGain / 100)} pawns compared to the best move.`; }
+  engineCall(fenAfter, depth, (cp, best) => {
+    // Don't update feedback if the game has moved on
+    if (state.viewIndex !== history.length) return;
+
+    let verdict = 'ok', text = '';
+    if (cp !== null) {
+      // cp is white's perspective; convert to user's perspective
+      const userCp = userColor === 'w' ? cp : -cp;
+      if (userCp > 80) { verdict = 'good'; text = `Strong move — your position improved by about ${Math.round(userCp / 100)} pawns.`; }
+      else if (userCp > 0) { verdict = 'ok'; text = `Reasonable move — slightly better (${Math.round(userCp / 100)} pawns).`; }
+      else if (userCp > -80) { verdict = 'ok'; text = `A little weak — roughly ${Math.round(-userCp / 100)} pawns worse.`; }
+      else { verdict = 'bad'; text = `A mistake — about ${Math.round(-userCp / 100)} pawns worse than best.`; }
     } else {
       verdict = 'ok'; text = 'The engine did not return a clean evaluation.';
     }
-  } else {
-    verdict = 'ok'; text = 'Opening move — solid starting point.';
-  }
 
-  state.feedback = { verdict, text, best: bestMove };
-  renderFeedback();
+    state.feedback = { verdict, text, best: best || null };
+    renderFeedback();
+  });
 }
 
-async function engineReply() {
+function engineReply() {
   // Only engine plays if it's engine's turn
   if (state.game.turn() !== (state.orientation === 'w' ? 'b' : 'w')) return;
-  if (state.game.game_over()) return;
+  if (state.game.isGameOver()) return;
 
-  const g = new Chess(currentFen());
+  const fenAtCall = state.game.fen();
+  const historyLenAtCall = state.history.length;
   const level = LEVELS[state.level];
-  let best = await engineBestMove(g.fen(), level.depth);
 
-  if (level.blunder > 0 && Math.random() < level.blunder) {
-    // blunder: pick a weak move from the legal moves
-    const moves = g.moves({ verbose: true });
-    const filtered = moves.filter(m => m.san !== best);
-    if (filtered.length) best = filtered[Math.floor(Math.random() * filtered.length)].san;
-    // need to convert SAN back to from/to
-    const found = moves.find(m => m.san === best);
-    if (found) best = found.from + found.to;
-  }
+  window.__engineReplyCalled = (window.__engineReplyCalled || 0) + 1;
+  engineCall(fenAtCall, level.depth, (cp, best) => {
+    window.__engineReplyCallback = (window.__engineReplyCallback || 0) + 1;
+    window.__engineReplyBest = best;
+    window.__engineReplyHistoryLen = state.history.length;
+    window.__engineReplyHistoryLenAtCall = historyLenAtCall;
+    window.__engineReplyTurn = state.game.turn();
+    // Bail if the game has moved on since this call was made
+    if (state.history.length !== historyLenAtCall) return;
+    if (state.game.turn() !== (state.orientation === 'w' ? 'b' : 'w')) return;
+    if (state.game.isGameOver()) return;
 
-  if (!best) return;
+    const g = new Chess(fenAtCall);
+    let bestMove = best;
 
-  // Parse the UCI move (e2e4) or SAN
-  let from = null, to = null, promotion = null;
-  if (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(best)) {
-    from = best.slice(0, 2); to = best.slice(2, 4);
-    promotion = best.length > 4 ? best[4] : null;
-  } else {
-    // SAN: use chess.js to parse
-    const moves = g.moves({ verbose: true });
-    const found = moves.find(m => m.san === best);
-    if (found) { from = found.from; to = found.to; promotion = found.promotion; }
-  }
-  if (!from) return;
+    if (level.blunder > 0 && Math.random() < level.blunder) {
+      const moves = g.moves({ verbose: true });
+      const filtered = moves.filter(m => m.san !== bestMove);
+      if (filtered.length) bestMove = filtered[Math.floor(Math.random() * filtered.length)].san;
+      const found = moves.find(m => m.san === bestMove);
+      if (found) bestMove = found.from + found.to;
+    }
 
-  const real = new Chess(state.game.fen());
-  const realMove = real.move({ from, to, promotion: promotion || 'q' });
-  if (!realMove) return;
+    if (!bestMove) return;
 
-  const newHistory = state.history.slice(0, state.viewIndex);
-  // Actually engine reply should append to the real history, but if viewIndex < history.length,
-  // we truncate the future first.
-  const realHistory = state.history.slice(0, state.viewIndex);
-  realHistory.push(realMove);
-  state.history = realHistory;
-  state.game = real;
-  state.viewIndex = state.history.length;
+    // Parse the UCI move (e2e4) or SAN
+    let from = null, to = null, promotion = null;
+    if (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(bestMove)) {
+      from = bestMove.slice(0, 2); to = bestMove.slice(2, 4);
+      promotion = bestMove.length > 4 ? bestMove[4] : null;
+    } else {
+      const moves = g.moves({ verbose: true });
+      const found = moves.find(m => m.san === bestMove);
+      if (found) { from = found.from; to = found.to; promotion = found.promotion; }
+    }
+    if (!from) return;
 
-  renderBoard();
-  renderMoveList();
-  renderFeedback();
+    const real = new Chess(state.game.fen());
+    const realMove = real.move({ from, to, promotion: promotion || 'q' });
+    if (!realMove) return;
 
-  // engine explanation
-  const san = realMove.san;
-  const explain = await engineExplain(state.game.fen(), san);
-  state.feedback = {
-    verdict: 'ok',
-    text: `I played ${san}. ${explain}`,
-    best: best,
-  };
-  renderFeedback();
+    const realHistory = state.history.slice(0, state.viewIndex);
+    realHistory.push(realMove);
+    state.history = realHistory;
+    state.game = real;
+    state.viewIndex = state.history.length;
+
+    renderBoard();
+    renderMoveList();
+    renderFeedback();
+
+    // Keep the user's move feedback visible — the engine's reply is shown in the move list.
+  });
 }
 
 async function engineExplain(fen, san) {
@@ -520,86 +458,6 @@ async function updateRatingSummary() {
     const mu = g2.mu ?? 1500;
     el.innerHTML = `<strong style="font-size:1.3rem">${Math.round(mu)}</strong> <span class="muted">Glicko-2</span><br><span class="muted" style="font-size:.78rem">${r.count || 0} games played</span>`;
   } catch { el.innerHTML = '<span class="muted">Rating unavailable</span>'; }
-}
-
-// ---------- board interaction ----------
-let selectedSquare = null;
-function onCanvasClick(e) {
-  if (!scene || !camera || !renderer) return;
-  const canvas = $('#board-canvas');
-  const rect = canvas.getBoundingClientRect();
-  const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-  const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-  const raycaster = new THREE.Raycaster();
-  raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
-
-  // find piece first
-  const pieceHits = raycaster.intersectObjects(pieceMeshes, true);
-  if (pieceHits.length) {
-    let root = pieceHits[0].object;
-    while (root && !root.userData.file && !root.userData.rank) root = root.parent;
-    if (root && root.userData.file !== undefined) {
-      // find the piece in the displayed game state
-      const g = new Chess(currentFen());
-      const board = g.board();
-      const file = root.userData.file;
-      const rank = root.userData.rank;
-      const cell = board[7 - rank][file];
-      if (cell && cell.color === g.turn()) {
-        selectedSquare = { file, rank, type: cell.type, color: cell.color };
-        highlightSelected();
-        return;
-      }
-    }
-  }
-
-  // tile click
-  const tileHits = raycaster.intersectObjects(tiles);
-  if (tileHits.length) {
-    const tile = tileHits[0].object;
-    let r = tile.userData.r, c = tile.userData.c;
-    // convert to file/rank considering orientation
-    let file = state.orientation === 'w' ? c : 7 - c;
-    let rank = state.orientation === 'w' ? 7 - r : r;
-    // userData on tile was (r,c) with r=0 at top (rank 8)
-    // rank 0 (white home) at bottom
-    if (selectedSquare) {
-      // attempt move
-      const from = squareName(selectedSquare.file, selectedSquare.rank);
-      const to = squareName(file, rank);
-      attemptMove(from, to);
-      selectedSquare = null;
-      clearHighlights();
-    }
-  }
-}
-
-function squareName(file, rank) {
-  return String.fromCharCode(97 + file) + (rank + 1);
-}
-
-function highlightSelected() {
-  clearHighlights();
-  // no simple highlight; rely on piece color
-}
-
-function clearHighlights() {}
-
-function attemptMove(from, to) {
-  const g = new Chess(currentFen());
-  const moves = g.moves({ verbose: true });
-  const match = moves.find(m => m.from === from && m.to === to);
-  if (!match) {
-    // try promotion
-    const promo = moves.find(m => m.from === from && m.to === to && m.promotion);
-    if (promo) return makeMove(from, to, 'q');
-    return;
-  }
-  // check for promotion
-  const g2 = new Chess(currentFen());
-  const isPromo = match.flags && match.flags.includes('p');
-  makeMove(from, to, isPromo ? 'q' : undefined);
 }
 
 // ---------- puzzles ----------
@@ -757,8 +615,11 @@ async function sendChatMessage() {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
-  const id = crypto.randomUUID().replace(/-/g, '').slice(0, 32);
+  const id = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 32) : Array.from({length: 32}, () => Math.floor(Math.random() * 16).toString(16)).join(''));
   addChatBubble('user', text);
+  // Auto-open the chat log so the user can see the response
+  const log = $('#chat-log');
+  if (log && !log.classList.contains('open')) log.classList.add('open');
   // send current game context so the coach can ground answers
   const context = [
     'Current FEN: ' + currentFen(),
@@ -822,8 +683,6 @@ function initButtons() {
   $('#btn-next-puzzle')?.addEventListener('click', () => { state.puzzleIndex = (state.puzzleIndex + 1) % Math.max(1, puzzlesData.length); renderPuzzles(); });
   $('#btn-reset-puzzle')?.addEventListener('click', () => { state.puzzleSolved = false; renderPuzzles(); });
 
-  // canvas click
-  $('#board-canvas')?.addEventListener('click', onCanvasClick);
 }
 
 initButtons();
