@@ -322,20 +322,43 @@ function analyzeAndFeedback(realMove, history) {
     // Don't update feedback if the game has moved on
     if (state.viewIndex !== history.length) return;
 
-    let verdict = 'ok', text = '';
+    let verdict = 'ok', text = '', score = 5, assessment = '';
     if (cp !== null) {
       // cp is white's perspective; convert to user's perspective
       const userCp = userColor === 'w' ? cp : -cp;
-      if (userCp > 80) { verdict = 'good'; text = `Strong move — your position improved by about ${Math.round(userCp / 100)} pawns.`; }
-      else if (userCp > 0) { verdict = 'ok'; text = `Reasonable move — slightly better (${Math.round(userCp / 100)} pawns).`; }
-      else if (userCp > -80) { verdict = 'ok'; text = `A little weak — roughly ${Math.round(-userCp / 100)} pawns worse.`; }
-      else { verdict = 'bad'; text = `A mistake — about ${Math.round(-userCp / 100)} pawns worse than best.`; }
+      if (userCp > 100) {
+        verdict = 'good'; score = 9;
+        text = `Strong move — your position improved by about ${Math.round(userCp / 100)} pawns.`;
+        assessment = `Score 9/10: your move left the position roughly ${Math.round(userCp / 100)} pawns better for you. That's a strong, confident move.`;
+      } else if (userCp > 0) {
+        verdict = 'ok'; score = 7;
+        text = `Reasonable move — slightly better (${Math.round(userCp / 100)} pawns).`;
+        assessment = `Score 7/10: your move kept a slight edge (~${Math.round(userCp / 100)} pawns). Solid but not exceptional.`;
+      } else if (userCp > -100) {
+        verdict = 'ok'; score = 5;
+        text = `A little weak — roughly ${Math.round(-userCp / 100)} pawns worse.`;
+        assessment = `Score 5/10: your move gave up about ${Math.round(-userCp / 100)} pawns of advantage. Playable but suboptimal.`;
+      } else if (userCp > -200) {
+        verdict = 'bad'; score = 3;
+        text = `A mistake — about ${Math.round(-userCp / 100)} pawns worse than best.`;
+        assessment = `Score 3/10: your move was about ${Math.round(-userCp / 100)} pawns worse than best. That's a clear inaccuracy.`;
+      } else {
+        verdict = 'bad'; score = 1;
+        text = `A mistake — about ${Math.round(-userCp / 100)} pawns worse than best.`;
+        assessment = `Score 1/10: your move was about ${Math.round(-userCp / 100)} pawns worse than best. That's a serious error.`;
+      }
     } else {
-      verdict = 'ok'; text = 'The engine did not return a clean evaluation.';
+      verdict = 'ok'; score = 5; text = 'The engine did not return a clean evaluation.';
+      assessment = 'Score 5/10: no evaluation available. Try asking the chat box for a deeper assessment.';
     }
 
-    state.feedback = { verdict, text, best: best || null };
+    // Store score and assessment on the move object
+    const moveObj = history[history.length - 1];
+    if (moveObj) { moveObj.score = score; moveObj.assessment = assessment; }
+
+    state.feedback = { verdict, text, best: best || null, score, assessment };
     renderFeedback();
+    renderMoveList();
   });
 }
 
@@ -419,10 +442,10 @@ function renderFeedback() {
     t.textContent = 'Your turn. Make a move.';
     return;
   }
-  const { verdict, text } = state.feedback;
+  const { verdict, text, score } = state.feedback;
   v.className = 'verdict ' + (verdict === 'good' ? 'good' : verdict === 'bad' ? 'bad' : 'ok');
   v.textContent = verdict === 'good' ? 'Good move' : verdict === 'bad' ? 'Mistake' : 'Ok';
-  t.textContent = text;
+  t.textContent = score !== undefined ? `${text} (${score}/10)` : text;
 }
 
 function renderMoveList() {
@@ -435,14 +458,64 @@ function renderMoveList() {
     const num = Math.floor(i / 2) + 1;
     const side = i % 2 === 0 ? '1.' : '...';
     const active = i < state.viewIndex ? (i === state.viewIndex - 1 ? ' active' : '') : ' future';
-    html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span></div>`;
+    const userColor = state.orientation === 'w' ? 'w' : 'b';
+    const isHuman = mv.color === userColor;
+    const score = mv.score;
+    const scoreHtml = (isHuman && score !== undefined && score !== null)
+      ? `<span class="score-badge score-${score >= 7 ? 'good' : score >= 4 ? 'ok' : 'bad'}" data-index="${i}">${score}/10</span>`
+      : '';
+    html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span>${scoreHtml}</div>`;
+    // Show assessment if this move is the selected/active one and has assessment
+    if (isHuman && mv.assessment && i === state.viewIndex - 1) {
+      html += `<div class="mv-assessment" data-index="${i}">${mv.assessment}</div>`;
+    }
   }
   el.innerHTML = html;
   el.querySelectorAll('.mv').forEach(row => {
     row.addEventListener('click', () => {
       const idx = parseInt(row.dataset.index, 10);
+      // Toggle assessment visibility
+      const existing = el.querySelector(`.mv-assessment[data-index="${idx}"]`);
+      if (existing) {
+        existing.remove();
+        return;
+      }
+      const mv = state.history[idx];
+      if (mv && mv.assessment) {
+        const userColor = state.orientation === 'w' ? 'w' : 'b';
+        if (mv.color === userColor) {
+          const assessment = document.createElement('div');
+          assessment.className = 'mv-assessment';
+          assessment.dataset.index = idx;
+          assessment.textContent = mv.assessment;
+          row.insertAdjacentElement('afterend', assessment);
+        }
+      }
       state.viewIndex = idx + 1;
       renderBoard(); renderMoveList();
+    });
+  });
+  // Score badge click also toggles assessment
+  el.querySelectorAll('.score-badge').forEach(badge => {
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = parseInt(badge.dataset.index, 10);
+      const existing = el.querySelector(`.mv-assessment[data-index="${idx}"]`);
+      if (existing) {
+        existing.remove();
+        return;
+      }
+      const mv = state.history[idx];
+      if (mv && mv.assessment) {
+        const row = el.querySelector(`.mv[data-index="${idx}"]`);
+        if (row) {
+          const assessment = document.createElement('div');
+          assessment.className = 'mv-assessment';
+          assessment.dataset.index = idx;
+          assessment.textContent = mv.assessment;
+          row.insertAdjacentElement('afterend', assessment);
+        }
+      }
     });
   });
 }
