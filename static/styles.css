@@ -191,3 +191,8 @@ h3 { font-size: 1rem; margin: 16px 0 6px; color: var(--muted); text-transform: u
 }
 
 .move-arrow { font-size: .75rem; color: var(--muted); margin-left: 6px; font-family: monospace; }
+/* Keep the coach available below the board on small screens. */
+@media (max-width: 767px) {
+  .chat-sidebar { display: flex; position: relative; width: 100%; height: 360px; }
+}
+.chat-msg { white-space: pre-wrap; overflow-wrap: anywhere; }

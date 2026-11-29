@@ -3,7 +3,8 @@
 
 Run: .venv/bin/python3 server.py  (set CHESS_HOST/CHESS_PORT to override)
 """
-import json, os, re, sqlite3, threading, time, uuid, urllib.request, urllib.error
+import json, os, sqlite3, time, uuid
+import agent_chat
 import math
 from pathlib import Path
 from flask import Flask, jsonify, request, send_file, abort
@@ -31,29 +32,6 @@ DATA = Path(os.environ.get('CHESS_DATA_DIR', str(Path.home() / '.local' / 'share
 HOST = os.environ.get('CHESS_HOST', '192.168.1.88')
 PORT = int(os.environ.get('CHESS_PORT', '3050'))
 MAX_BODY = 65536
-
-# LLM config for chat answers (OpenAI-compatible chat completions)
-LLM_BASE = os.environ.get('CHESS_LLM_BASE', 'http://192.168.1.45:8018/v1')
-LLM_TIMEOUT = float(os.environ.get('CHESS_LLM_TIMEOUT', '60'))
-LLM_MODEL = os.environ.get('CHESS_LLM_MODEL', '')  # empty = auto-detect
-
-def _resolve_model():
-    # env override wins; otherwise ask the live endpoint for a model id
-    if LLM_MODEL:
-        return LLM_MODEL
-    try:
-        req = urllib.request.Request(LLM_BASE.rstrip('/') + '/models', method='GET')
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            body = json.loads(resp.read())
-            ids = [m.get('id') for m in body.get('data', []) if m.get('id')]
-            # prefer the Splash/local model over Ollama MLX duplicates
-            for pref in ('unsloth/', 'Inkling', 'inkling'):
-                for mid in ids:
-                    if pref.lower() in mid.lower():
-                        return mid
-            return ids[0] if ids else ''
-    except Exception:
-        return 'inkling-native:latest'  # last-resort default
 
 app = Flask(__name__)
 
@@ -98,34 +76,6 @@ def glicko2_update(mu, phi, sigma, opponent_mu, result):
     new_mu = max(400, min(2400, new_mu))
     new_phi = max(30, min(300, new_phi))
     return new_mu, new_phi, new_sigma
-
-def llm_answer(question, context):
-    system = "You are Hermes, a patient chess coach. Answer the player's question about chess — moves, strategies, openings, ratings. Be clear, concrete and encouraging. Keep answers under 150 words."
-    payload = {
-        'model': _resolve_model(),
-        'messages': [
-            {'role': 'system', 'content': system},
-            {'role': 'user', 'content': (context + '\n\nQuestion: ' + question).strip()},
-        ],
-        'temperature': 0.4,
-        'max_tokens': 800,
-    }
-    data = json.dumps(payload).encode()
-    req = urllib.request.Request(LLM_BASE.rstrip('/') + '/chat/completions', data=data,
-                                 headers={'Content-Type': 'application/json'}, method='POST')
-    try:
-        with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as resp:
-            body = json.loads(resp.read())
-            msg = body['choices'][0]['message']
-            content = msg.get('content') or ''
-            if not content.strip():
-                # Reasoning models (e.g. Inkling) put the answer in reasoning_content
-                content = msg.get('reasoning_content') or ''
-            if not content.strip():
-                return '(LLM unavailable: empty response)'
-            return content.strip()
-    except Exception as e:
-        return f'(LLM unavailable: {e})'
 
 # ---------- routes ----------
 @app.route('/')
@@ -207,32 +157,22 @@ def games():
 @app.route('/api/chat', methods=['POST'])
 def chat_post():
     body = request.get_json(silent=True) or {}
-    q = (body.get('question') or '').strip()
-    if not q or len(q) > 4000:
-        return jsonify({'error': 'question must be 1-4000 chars'}), 400
-    rid = body.get('id') or uuid.uuid4().hex[:32]
-    if not re.fullmatch(r'[a-f0-9]{32}', rid):
-        return jsonify({'error': 'invalid message id'}), 400
-    ctx = (body.get('context') or '').strip()[:2000]
-    with db() as c:
-        existing = c.execute('SELECT id FROM chat_messages WHERE id=?', (rid,)).fetchone()
-        if existing:
-            return jsonify({'id': rid, 'status': 'duplicate'})
-        now = time.time()
-        c.execute('INSERT INTO chat_messages (id, question, status, created, updated) VALUES (?,?,?,?,?)',
-                  (rid, q, 'queued', now, now))
-    # Answer synchronously via the local LLM (bounded by timeout)
-    answer = llm_answer(q, ctx)
-    with db() as c:
-        c.execute('UPDATE chat_messages SET answer=?, status=?, updated=? WHERE id=?',
-                  (answer, 'done' if not answer.startswith('(LLM unavailable') else 'error', time.time(), rid))
-    return jsonify({'id': rid, 'status': 'done', 'answer': answer})
+    rid = body.get('id') or uuid.uuid4().hex
+    try:
+        with db() as c:
+            agent_chat.enqueue(c, body.get('question'), rid, body.get('context', ''))
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+    return jsonify({'id': rid, 'status': 'queued'}), 202
 
 @app.route('/api/chat', methods=['GET'])
 def chat_get():
     with db() as c:
-        rows = c.execute('SELECT id, question, answer, status, created, updated FROM chat_messages ORDER BY created DESC LIMIT 60').fetchall()
-        msgs = [dict(zip(('id', 'question', 'answer', 'status', 'created', 'updated'), r)) for r in reversed(rows)]
+        agent_chat.init(c)
+        rows = c.execute("""SELECT id,question,answer,status,'legacy' AS source,created,updated FROM chat_messages
+            UNION ALL SELECT id,question,answer,status,source,created,updated FROM chess_chat
+            ORDER BY created DESC LIMIT 60""").fetchall()
+        msgs = [dict(zip(('id', 'question', 'answer', 'status', 'source', 'created', 'updated'), r)) for r in reversed(rows)]
         return jsonify({'messages': msgs})
 
 @app.route('/api/game', methods=['POST'])

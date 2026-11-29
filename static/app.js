@@ -736,9 +736,11 @@ async function sendChatMessage() {
     'Moves so far: ' + state.history.slice(-12).map(m => m.san || m.lan || m.text || '').join(' '),
   ].join('\n');
   try {
-    await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text, id, context }) });
-    pollChat();
-  } catch { addChatBubble('hermes', 'Could not send. Is the server running?'); }
+    const response = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text, id, context }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not send message.');
+    await pollChat();
+  } catch (error) { input.value = text; addChatBubble('hermes', error.message || 'Could not send. Is the server running?'); }
 }
 
 function addChatBubble(who, text) {
@@ -760,11 +762,12 @@ async function pollChat() {
     const log = $('#chat-messages');
     if (!log) return;
     // render from server (source of truth)
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     log.innerHTML = messages.map(m => `
       <div class="chat-msg user"><div class="who">You</div><div>${escapeHtml(m.question)}</div></div>
-      ${m.answer ? `<div class="chat-msg hermes"><div class="who">Hermes</div><div>${escapeHtml(m.answer)}</div></div>` : (m.status === 'queued' ? '<div class="chat-msg hermes"><div class="who">Hermes</div><div class="muted">Thinking…</div></div>' : '')}
+      ${m.answer ? `<div class="chat-msg hermes"><div class="who">Hermes</div><div>${escapeHtml(m.answer)}</div></div>` : (['queued', 'dispatching', 'working'].includes(m.status) ? `<div class="chat-msg hermes"><div class="who">Hermes</div><div class="muted">${Date.now() / 1000 - m.updated > 120 ? 'Still waiting for Hermes. Check the Chess Telegram group if this persists.' : 'Thinking…'}</div></div>` : '')}
     `).join('');
-    log.scrollTop = log.scrollHeight;
+    if (atBottom) log.scrollTop = log.scrollHeight;
   } catch {}
 }
 

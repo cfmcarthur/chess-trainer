@@ -1,0 +1,8 @@
+name: chess-workspace
+version: 1.0.0
+description: Chess Trainer conversation bridge.
+author: Colin McArthur
+provides_hooks:
+  - pre_gateway_dispatch
+  - pre_llm_call
+  - post_llm_call
