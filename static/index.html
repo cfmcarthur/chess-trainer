@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Chess Trainer">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Chess Trainer</title>
-<link rel="stylesheet" href="/static/styles.css?v=14">
+<link rel="stylesheet" href="/static/styles.css?v=15">
 <script type="importmap">
 { "imports": { "chess.js": "/static/vendor/chess.js?v=2" } }
 </script>
@@ -35,6 +35,20 @@
           <div class="board-wrap">
             <div id="board-2d" class="board-2d"></div>
           </div>
+<!-- Chat sidebar -->
+<aside class="chat-sidebar" id="chat-sidebar">
+  <div class="chat-sidebar-header">
+    <h2>Chat with Hermes</h2>
+    <button class="chat-close" id="close-chat" type="button" aria-label="Close chat">✕</button>
+    <p class="muted">Ask about the position above. Tap a suggested move to show it.</p>
+  </div>
+  <div class="chat-sidebar-messages" id="chat-messages"></div>
+  <div class="chat-sidebar-input-row">
+    <textarea class="chat-input" id="chat-input" aria-label="Message Hermes" maxlength="4000" placeholder="Ask about a move…" rows="1"></textarea>
+    <button class="btn" id="chat-send">Send</button>
+  </div>
+</aside>
+
           <div id="feedback" class="feedback">
               <div class="verdict ok" id="verdict">Move</div>
               <div id="feedback-text">Your turn. Make a move.</div>
@@ -102,20 +116,7 @@
   </main>
 </div>
 
-<!-- Chat sidebar -->
-<aside class="chat-sidebar" id="chat-sidebar">
-  <div class="chat-sidebar-header">
-    <h2>Chat with Hermes</h2>
-    <button class="chat-close" id="close-chat" type="button" aria-label="Close chat">✕</button>
-    <p class="muted">Ask about moves, strategies, openings.</p>
-  </div>
-  <div class="chat-sidebar-messages" id="chat-messages"></div>
-  <div class="chat-sidebar-input-row">
-    <textarea class="chat-input" id="chat-input" aria-label="Message Hermes" maxlength="4000" placeholder="Ask about a move…" rows="1"></textarea>
-    <button class="btn" id="chat-send">Send</button>
-  </div>
-</aside>
 
-<script type="module" src="/static/app.js?v=14"></script>
+<script type="module" src="/static/app.js?v=15"></script>
 </body>
 </html>

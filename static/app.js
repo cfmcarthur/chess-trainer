@@ -58,6 +58,8 @@ window.addEventListener('load', async () => { initBoard(); initEngine(); initCha
 const GLYPHS_WHITE = { p:'♙', r:'♖', n:'♘', b:'♗', q:'♕', k:'♔' };
 const GLYPHS_BLACK = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 let selectedSquare = null;
+let demoMove = null;
+let demoTimer = null;
 
 function initBoard() {
   renderBoard();
@@ -121,6 +123,8 @@ function renderBoard() {
       if (displayRow === 7) coord += `<span class="coord file">${String.fromCharCode(97 + file)}</span>`;
 
       const classes = ['sq', light ? 'light' : 'dark'];
+      if (demoMove?.from === sqName) classes.push('demo-from');
+      if (demoMove?.to === sqName) classes.push('demo-to');
       if (isSelected) classes.push('sel');
       if (isLastMove) classes.push('last-move');
       if (isHint) classes.push('hint');
@@ -288,6 +292,7 @@ function resetGame() {
   state.viewIndex = 0;
   state.feedback = null;
   selectedSquare = null;
+  demoMove = null;
   renderBoard();
   renderMoveList();
   renderFeedback();
@@ -299,7 +304,7 @@ let saveQueue = Promise.resolve();
 function saveGame() {
   const snapshot = {
     game_id: state.gameId,
-    history: state.history.map(m => ({ from: m.from, to: m.to, san: m.san, color: m.color, promotion: m.promotion })),
+    history: state.history.map(m => ({ from: m.from, to: m.to, san: m.san, color: m.color, promotion: m.promotion, score: m.score, assessment: m.assessment, scoreVersion: m.scoreVersion })),
     view_index: state.viewIndex, level: state.level, orientation: state.orientation,
   };
   // Preserve the order of saves, including the terminal position before a new game.
@@ -361,7 +366,7 @@ async function loadGame() {
     const restored = [];
     for (const m of saved.history) {
       const mv = g.move({ from: m.from, to: m.to, promotion: m.promotion || 'q' });
-      if (mv) restored.push({ ...mv, score: m.score, assessment: m.assessment });
+      if (mv) restored.push({ ...mv, score: m.score, assessment: m.assessment, scoreVersion: m.scoreVersion });
     }
     state.game = g;
     state.history = restored;
@@ -396,29 +401,47 @@ function makeMove(from, to, promotion) {
   renderMoveList();
   renderFeedback();
   saveGame().catch(() => {});
-  if (completeGame()) return true;
-
-  // Fire feedback and engine reply in the background — the board stays responsive.
+  const ended = completeGame();
+  if (!ended) engineReply();
   analyzeAndFeedback(realMove, newHistory);
-  engineReply();
   return true;
 }
 
 function analyzeAndFeedback(realMove, history) {
-  const g = new Chess();
-  for (const move of history) g.move({ from: move.from, to: move.to, promotion: move.promotion });
-  const fenAfter = g.fen();
-  engineCall(fenAfter, LEVELS[state.level].depth, (cp) => {
-    // Stockfish reports from the side to move, which is now the opponent.
-    if (state.history[history.length - 1] !== realMove || state.game.isGameOver()) return;
-    let text = 'Position evaluation unavailable.';
-    if (cp !== null) {
-      const playerCp = -cp;
-      text = Math.abs(playerCp) >= 99000 ? (playerCp > 0 ? 'The engine sees a forced mate for you.' : 'The engine sees a forced mate for your opponent.') :
-        (playerCp === 0 ? `Position after ${realMove.san}: approximately equal.` : `Position after ${realMove.san}: ${Math.abs(playerCp / 100).toFixed(1)} pawns ${playerCp > 0 ? 'in your favour' : 'in your opponent’s favour'}.`);
+  const index = history.length - 1;
+  const gameId = state.gameId;
+  const before = new Chess();
+  for (const move of history.slice(0, -1)) before.move({ from: move.from, to: move.to, promotion: move.promotion });
+  const after = new Chess(before.fen());
+  after.move({ from: realMove.from, to: realMove.to, promotion: realMove.promotion });
+  const depth = LEVELS[state.level].depth;
+  const uci = realMove.from + realMove.to + (realMove.promotion || '');
+  const finish = (bestCp, best, afterCp) => {
+    if (state.gameId !== gameId || state.history[index] !== realMove) return;
+    if (bestCp === null || afterCp === null) {
+      realMove.assessment = 'Engine analysis was unavailable for this move.';
+    } else {
+      // Both values are from White's perspective. Mate scores are capped for display.
+      const loss = Math.max(0, bestCp - afterCp);
+      const score = best === uci ? 10 : Math.max(0, 10 - Math.round(loss / 30));
+      realMove.score = score;
+      realMove.scoreVersion = 1;
+      realMove.assessment = best === uci ? `The engine also chose ${realMove.san} at this depth.` : `Estimated loss against the engine's best move: ${(Math.min(loss, 10000) / 100).toFixed(1)} pawns. Scores depend on search depth.`;
     }
-    state.feedback = { verdict: 'ok', text };
-    if (state.viewIndex >= history.length) renderFeedback();
+    renderMoveList();
+    if (!state.game.isGameOver() && state.viewIndex >= history.length) {
+      state.feedback = { verdict: realMove.score >= 8 ? 'good' : realMove.score <= 4 ? 'bad' : 'ok', text: realMove.assessment, score: realMove.score };
+      renderFeedback();
+    }
+    saveGame().catch(() => {});
+  };
+  engineCall(before.fen(), depth, (bestCp, best) => {
+    if (state.gameId !== gameId || state.history[index] !== realMove) return;
+    if (after.isGameOver()) {
+      finish(bestCp, best, after.isCheckmate() ? 100000 : 0);
+    } else {
+      engineCall(after.fen(), depth, cp => finish(bestCp, best, cp === null ? null : -cp));
+    }
   });
 }
 
@@ -524,12 +547,13 @@ function renderMoveList() {
     const active = i < state.viewIndex ? (i === state.viewIndex - 1 ? ' active' : '') : ' future';
     const userColor = 'w';
     const isHuman = mv.color === userColor;
-    const score = undefined; // Earlier scores compared positions, not move quality.
+    const score = mv.scoreVersion === 1 ? mv.score : undefined;
     const scoreHtml = (isHuman && score !== undefined && score !== null)
       ? `<span class="score-badge score-${score >= 7 ? 'good' : score >= 4 ? 'ok' : 'bad'}" data-index="${i}">${score}/10</span>`
       : '';
     const fromTo = (!isHuman && mv.from && mv.to) ? `<span class="move-arrow">${mv.from}→${mv.to}</span>` : '';
     html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span>${fromTo}${scoreHtml}</div>`;
+    if (isHuman && mv.scoreVersion === 1 && mv.assessment && i === state.viewIndex - 1) html += `<div class="mv-assessment">${escapeHtml(mv.assessment)}</div>`;
 
   }
   el.innerHTML = html;
@@ -691,7 +715,7 @@ function initChat() {
 
   send.addEventListener('click', () => sendChatMessage());
   const panel = $('#chat-sidebar'), open = $('#open-chat'), close = $('#close-chat');
-  const setOpen = value => { panel.classList.toggle('is-open', value); open.setAttribute('aria-expanded', String(value)); if (value) { pollChat(); input.focus(); } else open.focus(); };
+  const setOpen = value => { panel.classList.toggle('is-open', value); open.setAttribute('aria-expanded', String(value)); if (value) { if (location.hash && location.hash !== '#/play') { location.hash = '#/play'; route(); } pollChat(); requestAnimationFrame(() => panel.scrollIntoView({behavior:'smooth', block:'nearest'})); } else open.focus(); };
   open.addEventListener('click', () => setOpen(true));
   close.addEventListener('click', () => setOpen(false));
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel.classList.contains('is-open')) setOpen(false); });
@@ -714,6 +738,7 @@ async function sendChatMessage() {
   // send current game context so the coach can ground answers
   const context = [
     'Current FEN: ' + currentFen(),
+    'Legal moves in this position (SAN): ' + currentDisplayedGame().moves().join(', '),
     'Difficulty: ' + (LEVELS[state.level] ? LEVELS[state.level].name : '?'),
     'Moves so far: ' + state.history.slice(0, state.viewIndex).slice(-12).map(m => m.san || m.lan || m.text || '').join(' '),
   ].join('\n');
@@ -735,6 +760,22 @@ function addChatBubble(who, text) {
   log.scrollTop = log.scrollHeight;
 }
 
+function chatMoveButtons(answer) {
+  const tokens = new Set((answer.match(/\b(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8][a-h][1-8][qrbn]?|O-O(?:-O)?[+#]?)\b/g) || []));
+  const legal = currentDisplayedGame().moves({ verbose: true });
+  return legal.filter(m => tokens.has(m.san.replace(/[+#]$/, '')) || tokens.has(m.san) || tokens.has(m.from + m.to + (m.promotion || ''))).slice(0, 5)
+    .map(m => `<button class="chat-move" type="button" data-from="${m.from}" data-to="${m.to}" data-promotion="${m.promotion || ''}">Show ${escapeHtml(m.san)}</button>`).join('');
+}
+
+function showChatMove(button) {
+  const from = button.dataset.from, to = button.dataset.to;
+  const legal = currentDisplayedGame().moves({ verbose: true }).some(m => m.from === from && m.to === to && (m.promotion || '') === button.dataset.promotion);
+  if (!legal) { button.textContent = 'Move not legal in this position'; return; }
+  demoMove = { from, to }; renderBoard();
+  clearTimeout(demoTimer); demoTimer = setTimeout(() => { demoMove = null; renderBoard(); }, 4000);
+  $('#board-2d').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
 function escapeHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
 
 async function pollChat() {
@@ -747,8 +788,9 @@ async function pollChat() {
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     log.innerHTML = messages.map(m => `
       <div class="chat-msg user"><div class="who">You</div><div>${escapeHtml(m.question)}</div></div>
-      ${m.answer ? `<div class="chat-msg hermes"><div class="who">Hermes</div><div>${escapeHtml(m.answer)}</div></div>` : (['queued', 'dispatching', 'working'].includes(m.status) ? `<div class="chat-msg hermes"><div class="who">Hermes</div><div class="muted">${Date.now() / 1000 - m.updated > 120 ? 'Still waiting for Hermes. Check the Chess Telegram group if this persists.' : 'Thinking…'}</div></div>` : '')}
+      ${m.answer ? `<div class="chat-msg hermes"><div class="who">Hermes</div><div>${escapeHtml(m.answer)}</div><div>${chatMoveButtons(m.answer)}</div></div>` : (['queued', 'dispatching', 'working'].includes(m.status) ? `<div class="chat-msg hermes"><div class="who">Hermes</div><div class="muted">${Date.now() / 1000 - m.updated > 120 ? 'Still waiting for Hermes. Check the Chess Telegram group if this persists.' : 'Thinking…'}</div></div>` : '')}
     `).join('');
+    log.querySelectorAll('.chat-move').forEach(button => button.addEventListener('click', () => showChatMove(button)));
     if (atBottom) log.scrollTop = log.scrollHeight;
   } catch {}
 }
