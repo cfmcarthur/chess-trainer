@@ -453,7 +453,7 @@ function renderMoveList() {
   if (!el) return;
   if (!state.history.length) { el.innerHTML = '<div class="muted" style="padding:8px 0">No moves yet.</div>'; return; }
   let html = '';
-  for (let i = 0; i < state.history.length; i++) {
+  for (let i = state.history.length - 1; i >= 0; i--) {
     const mv = state.history[i];
     const num = Math.floor(i / 2) + 1;
     const side = i % 2 === 0 ? '1.' : '...';
@@ -471,6 +471,7 @@ function renderMoveList() {
     }
   }
   el.innerHTML = html;
+  el.scrollTop = 0;
   el.querySelectorAll('.mv').forEach(row => {
     row.addEventListener('click', () => {
       const idx = parseInt(row.dataset.index, 10);
