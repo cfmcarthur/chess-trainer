@@ -381,7 +381,7 @@ async function loadGame() {
     if (state.game.isGameOver()) { saveGame().catch(() => {}); completeGame(); }
     else if (state.game.turn() === 'b') engineReply();
     const lastWhite = state.history.map(m => m.color).lastIndexOf('w');
-    if (lastWhite >= 0 && state.history[lastWhite].scoreVersion !== 2) analyzeAndFeedback(state.history[lastWhite], state.history.slice(0, lastWhite + 1));
+    if (lastWhite >= 0 && state.history[lastWhite].scoreVersion !== 3) analyzeAndFeedback(state.history[lastWhite], state.history.slice(0, lastWhite + 1));
   } catch {}
 }
 
@@ -410,7 +410,9 @@ function makeMove(from, to, promotion) {
   return true;
 }
 
-function explainEngineLine(game, pv) {
+const PIECE_NAMES = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+function engineLine(game, pv) {
   const g = new Chess(game.fen());
   const line = [];
   for (const uci of (pv || []).slice(0, 3)) {
@@ -421,15 +423,45 @@ function explainEngineLine(game, pv) {
       line.push(move);
     } catch { break; }
   }
-  if (!line.length) return '';
-  const first = line[0];
-  const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
-  let text = `Stockfish's suggested reply is ${first.san}`;
-  if (first.captured) text += `, capturing your ${names[first.captured]} on ${first.to}`;
-  else if (first.san.endsWith('+') || first.san.endsWith('#')) text += ', giving check';
-  text += '.';
-  if (line.length > 1) text += ` One possible continuation is ${line.slice(1).map(move => move.san).join(' ')}.`;
-  return text;
+  return line;
+}
+
+function moveFacts(move) {
+  const facts = [];
+  if (move.san.includes('#')) facts.push('it delivers checkmate and wins the game');
+  else if (move.san.includes('+')) facts.push('it puts the opposing king in check');
+  if (move.captured) facts.push(`it captures ${move.captured === 'n' ? 'a knight' : 'a ' + PIECE_NAMES[move.captured]} on ${move.to}`);
+  if (move.san.startsWith('O-O')) facts.push('it castles, moving your king and rook');
+  if ((move.piece === 'n' && ['b1', 'g1'].includes(move.from)) || (move.piece === 'b' && ['c1', 'f1'].includes(move.from))) facts.push(`it develops your ${PIECE_NAMES[move.piece]} from ${move.from}`);
+  if (move.piece === 'p' && ['d4', 'e4'].includes(move.to)) facts.push('it advances a central pawn');
+  if (move.promotion) facts.push(`it promotes your pawn to a ${PIECE_NAMES[move.promotion]}`);
+  return facts;
+}
+
+function coachingComment(move, score, best, alternative, loss, mateDifference, depth, line) {
+  const label = score >= 8 ? 'Good move' : score >= 5 ? 'Playable move' : 'Watch out';
+  const parts = [`${label}: you played ${move.san}.`];
+  const facts = moveFacts(move);
+  if (facts.length) parts.push(facts.join(' and ').replace(/^it/, 'It') + '.');
+  if (best) {
+    parts.push(`Stockfish also chose ${move.san} at depth ${depth}.`);
+    if (!facts.length) parts.push('The engine line alone does not establish a simple strategic reason for its choice.');
+  } else {
+    const first = line[0];
+    if (first?.captured) {
+      parts.push(`Look at ${first.san}: Black can capture your ${PIECE_NAMES[first.captured]} on ${first.to}. Check whether you can recapture or have a stronger reply.`);
+    } else if (first?.san.includes('#')) {
+      parts.push(`Watch out: Stockfish's reply ${first.san} is checkmate.`);
+    } else if (first?.san.includes('+')) {
+      parts.push(`Watch out for ${first.san}, a check in Stockfish's suggested line.`);
+    } else {
+      parts.push('The engine prefers another move, but this line does not show a simple immediate threat to explain the difference.');
+    }
+    if (alternative) parts.push(`Stockfish preferred ${alternative}.`);
+    parts.push(mateDifference ? 'The engine sees a forced-mate difference between the choices.' : `It estimates the resulting position is ${(loss / 100).toFixed(1)} pawns worse than after its preferred move; that is an evaluation, not necessarily material already lost.`);
+  }
+  if (line.length) parts.push(`One possible continuation is ${line.map(m => m.san).join(' ')}.`);
+  return parts.join(' ');
 }
 
 function analyzeAndFeedback(realMove, history) {
@@ -454,15 +486,9 @@ function analyzeAndFeedback(realMove, history) {
         if (suggested) alternative = `${suggested.san} (${suggested.from} to ${suggested.to})`;
       } catch { /* Invalid engine output should not be presented as a move. */ }
       realMove.score = score;
-      realMove.scoreVersion = 2;
-      if (best === uci) {
-        realMove.assessment = `You played ${realMove.san}. Stockfish also chose this move at depth ${depth}.`;
-      } else {
-        const comparison = Math.abs(bestCp) >= 99000 || Math.abs(afterCp) >= 99000
-          ? 'The engine sees a forced-mate difference between the choices.'
-          : `The position is estimated ${(loss / 100).toFixed(1)} pawns worse than after its preferred move; this is a position estimate, not necessarily material already lost.`;
-        realMove.assessment = `You played ${realMove.san}. ${alternative ? `Stockfish preferred ${alternative}. ` : ''}${explainEngineLine(after, afterInfo?.pv)} ${comparison} Analysis depth: ${depth}.`.replace(/\s+/g, ' ').trim();
-      }
+      realMove.scoreVersion = 3;
+      const line = engineLine(after, afterInfo?.pv);
+      realMove.assessment = coachingComment(realMove, score, best === uci, alternative, loss, Math.abs(bestCp) >= 99000 || Math.abs(afterCp) >= 99000, depth, line);
     }
     renderMoveList();
     if (!state.game.isGameOver() && state.viewIndex >= history.length) {
@@ -567,7 +593,7 @@ function renderFeedback() {
   }
   const { verdict, text, score } = state.feedback;
   v.className = 'verdict ' + (verdict === 'good' ? 'good' : verdict === 'bad' ? 'bad' : 'ok');
-  v.textContent = state.game.isGameOver() ? 'Game over' : 'Position';
+  v.textContent = state.game.isGameOver() ? 'Game over' : score === undefined ? 'Position' : score >= 8 ? 'Good move' : score >= 5 ? 'Playable move' : 'Watch out';
   t.textContent = score !== undefined ? `${text} (${score}/10)` : text;
 }
 
@@ -583,13 +609,13 @@ function renderMoveList() {
     const active = i < state.viewIndex ? (i === state.viewIndex - 1 ? ' active' : '') : ' future';
     const userColor = 'w';
     const isHuman = mv.color === userColor;
-    const score = mv.scoreVersion === 2 ? mv.score : undefined;
+    const score = mv.scoreVersion === 3 ? mv.score : undefined;
     const scoreHtml = (isHuman && score !== undefined && score !== null)
       ? `<span class="score-badge score-${score >= 7 ? 'good' : score >= 4 ? 'ok' : 'bad'}" data-index="${i}">${score}/10</span>`
       : '';
     const fromTo = (!isHuman && mv.from && mv.to) ? `<span class="move-arrow">${mv.from}→${mv.to}</span>` : '';
     html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span>${fromTo}${scoreHtml}</div>`;
-    if (isHuman && mv.scoreVersion === 2 && mv.assessment && i === state.viewIndex - 1) html += `<div class="mv-assessment">${escapeHtml(mv.assessment)}</div>`;
+    if (isHuman && mv.scoreVersion === 3 && mv.assessment && i === state.viewIndex - 1) html += `<div class="mv-assessment">${escapeHtml(mv.assessment)}</div>`;
 
   }
   el.innerHTML = html;
@@ -600,7 +626,7 @@ function renderMoveList() {
       state.viewIndex = idx + 1;
       renderBoard(); renderMoveList();
       const move = state.history[idx];
-      if (move?.color === 'w' && move.scoreVersion !== 2) {
+      if (move?.color === 'w' && move.scoreVersion !== 3) {
         move.assessment = 'Analyzing this move…';
         analyzeAndFeedback(move, state.history.slice(0, idx + 1));
       }
