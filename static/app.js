@@ -208,11 +208,12 @@ function handleEngineOutput(line) {
     const mCp = line.match(/score cp (-?\d+)/);
     const mMate = line.match(/score mate (-?\d+)/);
     const mMulti = line.match(/multipv (\d+)/);
-    if (!mMulti || mMulti[1] === '1') {
+    if ((mCp || mMate) && (!mMulti || mMulti[1] === '1')) {
       let cp = null;
       if (mCp) cp = parseInt(mCp[1], 10);
       else if (mMate) cp = mMate[1].startsWith('-') ? -100000 : 100000;
-      state.lastEval = { depth: mDepth ? parseInt(mDepth[1], 10) : 0, cp };
+      const pv = line.match(/\bpv\s+(.+)$/);
+      state.lastEval = { depth: mDepth ? parseInt(mDepth[1], 10) : 0, cp, mate: mMate ? parseInt(mMate[1], 10) : null, pv: pv ? pv[1].trim().split(/\s+/) : [] };
     }
   }
   if (line.startsWith('bestmove')) {
@@ -250,7 +251,7 @@ function drainEngineQueue() {
       engineBusy = false;
       const cp = state.lastEval ? state.lastEval.cp : null;
       const best = state.lastBestMove;
-      if (job.onDone) job.onDone(cp, best);
+      if (job.onDone) job.onDone(cp, best, state.lastEval);
       drainEngineQueue();
     }
   }, 100);
@@ -379,6 +380,8 @@ async function loadGame() {
     updateRatingSummary();
     if (state.game.isGameOver()) { saveGame().catch(() => {}); completeGame(); }
     else if (state.game.turn() === 'b') engineReply();
+    const lastWhite = state.history.map(m => m.color).lastIndexOf('w');
+    if (lastWhite >= 0 && state.history[lastWhite].scoreVersion !== 2) analyzeAndFeedback(state.history[lastWhite], state.history.slice(0, lastWhite + 1));
   } catch {}
 }
 
@@ -407,6 +410,28 @@ function makeMove(from, to, promotion) {
   return true;
 }
 
+function explainEngineLine(game, pv) {
+  const g = new Chess(game.fen());
+  const line = [];
+  for (const uci of (pv || []).slice(0, 3)) {
+    if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) break;
+    try {
+      const move = g.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+      if (!move) break;
+      line.push(move);
+    } catch { break; }
+  }
+  if (!line.length) return '';
+  const first = line[0];
+  const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+  let text = `Stockfish's suggested reply is ${first.san}`;
+  if (first.captured) text += `, capturing your ${names[first.captured]} on ${first.to}`;
+  else if (first.san.endsWith('+') || first.san.endsWith('#')) text += ', giving check';
+  text += '.';
+  if (line.length > 1) text += ` One possible continuation is ${line.slice(1).map(move => move.san).join(' ')}.`;
+  return text;
+}
+
 function analyzeAndFeedback(realMove, history) {
   const index = history.length - 1;
   const gameId = state.gameId;
@@ -416,17 +441,28 @@ function analyzeAndFeedback(realMove, history) {
   after.move({ from: realMove.from, to: realMove.to, promotion: realMove.promotion });
   const depth = LEVELS[state.level].depth;
   const uci = realMove.from + realMove.to + (realMove.promotion || '');
-  const finish = (bestCp, best, afterCp) => {
+  const finish = (bestCp, best, afterCp, afterInfo) => {
     if (state.gameId !== gameId || state.history[index] !== realMove) return;
-    if (bestCp === null || afterCp === null) {
+    if (bestCp === null || afterCp === null || !best) {
       realMove.assessment = 'Engine analysis was unavailable for this move.';
     } else {
-      // Both values are from White's perspective. Mate scores are capped for display.
       const loss = Math.max(0, bestCp - afterCp);
       const score = best === uci ? 10 : Math.max(0, 10 - Math.round(loss / 30));
+      let alternative = '';
+      try {
+        const suggested = new Chess(before.fen()).move({ from: best.slice(0, 2), to: best.slice(2, 4), promotion: best[4] });
+        if (suggested) alternative = `${suggested.san} (${suggested.from} to ${suggested.to})`;
+      } catch { /* Invalid engine output should not be presented as a move. */ }
       realMove.score = score;
-      realMove.scoreVersion = 1;
-      realMove.assessment = best === uci ? `The engine also chose ${realMove.san} at this depth.` : `Estimated loss against the engine's best move: ${(Math.min(loss, 10000) / 100).toFixed(1)} pawns. Scores depend on search depth.`;
+      realMove.scoreVersion = 2;
+      if (best === uci) {
+        realMove.assessment = `You played ${realMove.san}. Stockfish also chose this move at depth ${depth}.`;
+      } else {
+        const comparison = Math.abs(bestCp) >= 99000 || Math.abs(afterCp) >= 99000
+          ? 'The engine sees a forced-mate difference between the choices.'
+          : `The position is estimated ${(loss / 100).toFixed(1)} pawns worse than after its preferred move; this is a position estimate, not necessarily material already lost.`;
+        realMove.assessment = `You played ${realMove.san}. ${alternative ? `Stockfish preferred ${alternative}. ` : ''}${explainEngineLine(after, afterInfo?.pv)} ${comparison} Analysis depth: ${depth}.`.replace(/\s+/g, ' ').trim();
+      }
     }
     renderMoveList();
     if (!state.game.isGameOver() && state.viewIndex >= history.length) {
@@ -438,9 +474,9 @@ function analyzeAndFeedback(realMove, history) {
   engineCall(before.fen(), depth, (bestCp, best) => {
     if (state.gameId !== gameId || state.history[index] !== realMove) return;
     if (after.isGameOver()) {
-      finish(bestCp, best, after.isCheckmate() ? 100000 : 0);
+      finish(bestCp, best, after.isCheckmate() ? 100000 : 0, null);
     } else {
-      engineCall(after.fen(), depth, cp => finish(bestCp, best, cp === null ? null : -cp));
+      engineCall(after.fen(), depth, (cp, ignored, info) => finish(bestCp, best, cp === null ? null : -cp, info));
     }
   });
 }
@@ -547,13 +583,13 @@ function renderMoveList() {
     const active = i < state.viewIndex ? (i === state.viewIndex - 1 ? ' active' : '') : ' future';
     const userColor = 'w';
     const isHuman = mv.color === userColor;
-    const score = mv.scoreVersion === 1 ? mv.score : undefined;
+    const score = mv.scoreVersion === 2 ? mv.score : undefined;
     const scoreHtml = (isHuman && score !== undefined && score !== null)
       ? `<span class="score-badge score-${score >= 7 ? 'good' : score >= 4 ? 'ok' : 'bad'}" data-index="${i}">${score}/10</span>`
       : '';
     const fromTo = (!isHuman && mv.from && mv.to) ? `<span class="move-arrow">${mv.from}→${mv.to}</span>` : '';
     html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span>${fromTo}${scoreHtml}</div>`;
-    if (isHuman && mv.scoreVersion === 1 && mv.assessment && i === state.viewIndex - 1) html += `<div class="mv-assessment">${escapeHtml(mv.assessment)}</div>`;
+    if (isHuman && mv.scoreVersion === 2 && mv.assessment && i === state.viewIndex - 1) html += `<div class="mv-assessment">${escapeHtml(mv.assessment)}</div>`;
 
   }
   el.innerHTML = html;
@@ -563,6 +599,11 @@ function renderMoveList() {
       const idx = parseInt(row.dataset.index, 10);
       state.viewIndex = idx + 1;
       renderBoard(); renderMoveList();
+      const move = state.history[idx];
+      if (move?.color === 'w' && move.scoreVersion !== 2) {
+        move.assessment = 'Analyzing this move…';
+        analyzeAndFeedback(move, state.history.slice(0, idx + 1));
+      }
     });
   });
 
