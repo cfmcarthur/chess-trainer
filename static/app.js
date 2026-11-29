@@ -115,7 +115,7 @@ function renderBoard() {
       if (cell) {
         const isWhite = cell.color === 'w';
         const g2 = isWhite ? GLYPHS_WHITE[cell.type] : GLYPHS_BLACK[cell.type];
-        glyph = `<span class="glyph ${isWhite ? 'white' : 'black'}">${g2}</span>`;
+        glyph = `<span class="glyph ${isWhite ? 'white' : 'black'}">${g2}&#xfe0e;</span>`;
       }
 
       // coordinate labels on edge squares
@@ -679,7 +679,7 @@ function renderPuzzles() {
       const light = (r + c) % 2 === 0;
       const piece = cell ? cell.type.toUpperCase() : '';
       const color = cell ? cell.color : '';
-      html += `<div class="square ${light ? 'light' : 'dark'}" data-r="${r}" data-c="${c}">${cell ? `<span class="glyph ${color === 'w' ? 'white' : 'black'}">${color === 'w' ? GLYPHS_WHITE[cell.type] : GLYPHS_BLACK[cell.type]}</span>` : ''}</div>`;
+      html += `<div class="square ${light ? 'light' : 'dark'}" data-r="${r}" data-c="${c}">${cell ? `<span class="glyph ${color === 'w' ? 'white' : 'black'}">${color === 'w' ? GLYPHS_WHITE[cell.type] : GLYPHS_BLACK[cell.type]}&#xfe0e;</span>` : ''}</div>`;
     }
   }
   html += `</div>`;

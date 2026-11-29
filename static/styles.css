@@ -1,3 +1,9 @@
+@font-face {
+  font-family: ChessPieces;
+  src: url('/static/fonts/DejaVuSans.ttf') format('truetype');
+  font-display: block;
+  unicode-range: U+265A-265F;
+}
 :root {
   --bg: #0f1419;
   --bg-2: #161d24;
@@ -65,6 +71,7 @@ h3 { font-size: 1rem; margin: 16px 0 6px; color: var(--muted); text-transform: u
 .board-2d .sq { display: flex; align-items: center; justify-content: center; font-size: clamp(1.5rem, 8vw, 2.8rem); line-height: 1; cursor: pointer; position: relative; }
 .board-2d .sq.light { background: #e8d5b7; }
 .board-2d .sq.dark { background: #8a6b4f; }
+.glyph { font-family: ChessPieces, sans-serif; font-variant-emoji: text; }
 .glyph.white { color: #fff; -webkit-text-stroke: 1px #25201a; paint-order: stroke fill; text-shadow: -1px -1px 0 #25201a, 1px -1px 0 #25201a, -1px 1px 0 #25201a, 1px 1px 0 #25201a, 0 2px 3px rgba(0,0,0,.65); }
 .glyph.black { color: #171b20; -webkit-text-stroke: .4px #f2e2c8; paint-order: stroke fill; text-shadow: 0 1px 1px rgba(255,255,255,.55); }
 .board-2d .sq.sel { outline: 3px solid var(--accent); outline-offset: -3px; }
