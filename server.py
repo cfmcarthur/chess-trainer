@@ -108,7 +108,7 @@ def llm_answer(question, context):
             {'role': 'user', 'content': (context + '\n\nQuestion: ' + question).strip()},
         ],
         'temperature': 0.4,
-        'max_tokens': 400,
+        'max_tokens': 800,
     }
     data = json.dumps(payload).encode()
     req = urllib.request.Request(LLM_BASE.rstrip('/') + '/chat/completions', data=data,
@@ -116,7 +116,14 @@ def llm_answer(question, context):
     try:
         with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as resp:
             body = json.loads(resp.read())
-            return body['choices'][0]['message']['content'].strip()
+            msg = body['choices'][0]['message']
+            content = msg.get('content') or ''
+            if not content.strip():
+                # Reasoning models (e.g. Inkling) put the answer in reasoning_content
+                content = msg.get('reasoning_content') or ''
+            if not content.strip():
+                return '(LLM unavailable: empty response)'
+            return content.strip()
     except Exception as e:
         return f'(LLM unavailable: {e})'
 
@@ -227,6 +234,28 @@ def chat_get():
         rows = c.execute('SELECT id, question, answer, status, created, updated FROM chat_messages ORDER BY created DESC LIMIT 60').fetchall()
         msgs = [dict(zip(('id', 'question', 'answer', 'status', 'created', 'updated'), r)) for r in reversed(rows)]
         return jsonify({'messages': msgs})
+
+@app.route('/api/game', methods=['POST'])
+def game_save():
+    body = request.get_json(silent=True) or {}
+    state = {
+        'history': body.get('history', []),
+        'view_index': body.get('view_index', 0),
+        'level': body.get('level', 1),
+        'orientation': body.get('orientation', 'w'),
+        'saved_at': time.time(),
+    }
+    with db() as c:
+        save_doc(c, 'active_game', state)
+    return jsonify({'ok': True})
+
+@app.route('/api/game', methods=['GET'])
+def game_load():
+    with db() as c:
+        state = load_doc(c, 'active_game', None)
+        if not state:
+            return jsonify({'state': None})
+        return jsonify({'state': state})
 
 @app.route('/api/puzzle_attempts', methods=['POST'])
 def puzzle_attempts_post():

@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Chess Trainer">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Chess Trainer</title>
-<link rel="stylesheet" href="/static/styles.css?v=10">
+<link rel="stylesheet" href="/static/styles.css?v=11">
 <script type="importmap">
 { "imports": { "chess.js": "/static/vendor/chess.js?v=2" } }
 </script>
@@ -41,6 +41,7 @@
           <div class="btn-row" style="margin-top:10px">
             <button class="btn small secondary" id="btn-flip">Flip board</button>
             <button class="btn small ghost" id="btn-new">New game</button>
+            <button class="btn small ghost" id="btn-save">Save game</button>
             <button class="btn small ghost" id="btn-undo">Undo</button>
             <button class="btn small ghost" id="btn-back">◀ Back</button>
             <button class="btn small ghost" id="btn-forward">Forward ▶</button>
@@ -99,19 +100,19 @@
   </main>
 </div>
 
-<!-- Chat -->
-<button class="chat-toggle" id="chat-toggle" aria-label="Open chat">💬</button>
-<div class="chat-log" id="chat-log">
-  <button class="chat-close" id="chat-close">Close</button>
-  <h2 style="margin-top:34px">Chat with Hermes</h2>
-  <p class="muted" style="margin-top:-4px">Ask about moves, strategies, openings. Live.</p>
-  <div id="chat-messages"></div>
-</div>
-<div class="chat-panel" id="chat-panel">
-  <textarea class="chat-input" id="chat-input" placeholder="Ask about a move…" rows="1"></textarea>
-  <button class="btn" id="chat-send">Send</button>
-</div>
+<!-- Chat sidebar -->
+<aside class="chat-sidebar" id="chat-sidebar">
+  <div class="chat-sidebar-header">
+    <h2>Chat with Hermes</h2>
+    <p class="muted">Ask about moves, strategies, openings.</p>
+  </div>
+  <div class="chat-sidebar-messages" id="chat-messages"></div>
+  <div class="chat-sidebar-input-row">
+    <textarea class="chat-input" id="chat-input" placeholder="Ask about a move…" rows="1"></textarea>
+    <button class="btn" id="chat-send">Send</button>
+  </div>
+</aside>
 
-<script type="module" src="/static/app.js?v=10"></script>
+<script type="module" src="/static/app.js?v=11"></script>
 </body>
 </html>

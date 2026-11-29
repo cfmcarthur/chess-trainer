@@ -283,6 +283,48 @@ function resetGame() {
   renderMoveList();
   renderFeedback();
   updateRatingSummary();
+  saveGame();
+}
+
+function saveGame() {
+  try {
+    fetch('/api/game', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        history: state.history.map(m => ({ from: m.from, to: m.to, san: m.san, color: m.color, score: m.score, assessment: m.assessment, promotion: m.promotion })),
+        view_index: state.viewIndex,
+        level: state.level,
+        orientation: state.orientation,
+      }),
+    }).catch(() => {});
+  } catch {}
+}
+
+async function loadGame() {
+  try {
+    const r = await fetch('/api/game').then(r => r.json());
+    const saved = r.state;
+    if (!saved || !saved.history || !saved.history.length) return;
+    // Restore level and orientation
+    if (saved.level) state.level = saved.level;
+    if (saved.orientation) state.orientation = saved.orientation;
+    // Replay history
+    const g = new Chess();
+    const restored = [];
+    for (const m of saved.history) {
+      const mv = g.move({ from: m.from, to: m.to, promotion: m.promotion || 'q' });
+      if (mv) restored.push({ ...mv, score: m.score, assessment: m.assessment });
+    }
+    state.game = g;
+    state.history = restored;
+    state.viewIndex = Math.min(saved.view_index || restored.length, restored.length);
+    state.feedback = null;
+    renderBoard();
+    renderMoveList();
+    renderFeedback();
+    updateRatingSummary();
+  } catch {}
 }
 
 function makeMove(from, to, promotion) {
@@ -303,6 +345,7 @@ function makeMove(from, to, promotion) {
   renderBoard();
   renderMoveList();
   renderFeedback();
+  saveGame();
 
   // Fire feedback and engine reply in the background — the board stays responsive.
   analyzeAndFeedback(realMove, newHistory);
@@ -421,6 +464,7 @@ function engineReply() {
     renderBoard();
     renderMoveList();
     renderFeedback();
+    saveGame();
 
     // Keep the user's move feedback visible — the engine's reply is shown in the move list.
   });
@@ -464,7 +508,8 @@ function renderMoveList() {
     const scoreHtml = (isHuman && score !== undefined && score !== null)
       ? `<span class="score-badge score-${score >= 7 ? 'good' : score >= 4 ? 'ok' : 'bad'}" data-index="${i}">${score}/10</span>`
       : '';
-    html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span>${scoreHtml}</div>`;
+    const fromTo = (!isHuman && mv.from && mv.to) ? `<span class="move-arrow">${mv.from}→${mv.to}</span>` : '';
+    html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span>${fromTo}${scoreHtml}</div>`;
     // Show assessment if this move is the selected/active one and has assessment
     if (isHuman && mv.assessment && i === state.viewIndex - 1) {
       html += `<div class="mv-assessment" data-index="${i}">${mv.assessment}</div>`;
@@ -664,15 +709,8 @@ async function renderRatings() {
 
 // ---------- chat ----------
 function initChat() {
-  const toggle = $('#chat-toggle');
-  const close = $('#chat-close');
-  const log = $('#chat-log');
-  const panel = $('#chat-panel');
   const input = $('#chat-input');
   const send = $('#chat-send');
-
-  toggle.addEventListener('click', () => log.classList.toggle('open'));
-  close.addEventListener('click', () => log.classList.remove('open'));
 
   send.addEventListener('click', () => sendChatMessage());
   input.addEventListener('keydown', (e) => {
@@ -691,9 +729,6 @@ async function sendChatMessage() {
   input.value = '';
   const id = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 32) : Array.from({length: 32}, () => Math.floor(Math.random() * 16).toString(16)).join(''));
   addChatBubble('user', text);
-  // Auto-open the chat log so the user can see the response
-  const log = $('#chat-log');
-  if (log && !log.classList.contains('open')) log.classList.add('open');
   // send current game context so the coach can ground answers
   const context = [
     'Current FEN: ' + currentFen(),
@@ -756,7 +791,15 @@ function initButtons() {
   });
   $('#btn-next-puzzle')?.addEventListener('click', () => { state.puzzleIndex = (state.puzzleIndex + 1) % Math.max(1, puzzlesData.length); renderPuzzles(); });
   $('#btn-reset-puzzle')?.addEventListener('click', () => { state.puzzleSolved = false; renderPuzzles(); });
+  $('#btn-save')?.addEventListener('click', () => {
+    saveGame();
+    const btn = $('#btn-save');
+    if (btn) { btn.textContent = 'Saved ✓'; setTimeout(() => btn.textContent = 'Save game', 1500); }
+  });
 
 }
 
 initButtons();
+
+// Load saved game state on startup
+loadGame();
