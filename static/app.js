@@ -17,8 +17,14 @@ const COLORS = {
 };
 
 // ---------- state ----------
+function newGameId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID().replace(/-/g, '');
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 const state = {
   game: new Chess(),
+  gameId: newGameId(),
   viewIndex: 0,          // how many plies to show (0 = start)
   history: [],           // verbose move objects
   level: 2,              // difficulty 1-4
@@ -46,7 +52,7 @@ function route() {
   if (page === 'ratings') renderRatings();
 }
 window.addEventListener('hashchange', route);
-window.addEventListener('load', async () => { initBoard(); initEngine(); initChat(); await Promise.all([loadGame(), initPuzzlesData()]); route(); updateRatingSummary(); });
+window.addEventListener('load', async () => { initBoard(); initEngine(); initChat(); await Promise.all([loadGame(), initPuzzlesData()]); route(); updateRatingSummary(); flushCompletedGames(); setInterval(flushCompletedGames, 10000); });
 
 // ---------- 2D board ----------
 const GLYPHS_WHITE = { p:'♙', r:'♖', n:'♘', b:'♗', q:'♕', k:'♔' };
@@ -258,10 +264,10 @@ function drainEngineQueue() {
 
 // ---------- difficulty ----------
 const LEVELS = {
-  1: { name: 'Novice', depth: 3, blunder: 0.35, label: 'Novice — makes mistakes often' },
-  2: { name: 'Club', depth: 7, blunder: 0.12, label: 'Club — solid, occasional slip' },
-  3: { name: 'Strong', depth: 10, blunder: 0.03, label: 'Strong — rarely errs' },
-  4: { name: 'Master', depth: 14, blunder: 0.0, label: 'Master — near-perfect' },
+  1: { name: 'Novice', rating: 800, depth: 3, blunder: 0.35, label: 'Novice — makes mistakes often' },
+  2: { name: 'Club', rating: 1200, depth: 7, blunder: 0.12, label: 'Club — solid, occasional slip' },
+  3: { name: 'Strong', rating: 1600, depth: 10, blunder: 0.03, label: 'Strong — rarely errs' },
+  4: { name: 'Master', rating: 2000, depth: 14, blunder: 0.0, label: 'Master — near-perfect' },
 };
 
 // ---------- game logic ----------
@@ -276,6 +282,7 @@ function currentFen() {
 }
 
 function resetGame() {
+  state.gameId = newGameId();
   state.game = new Chess();
   state.history = [];
   state.viewIndex = 0;
@@ -285,22 +292,59 @@ function resetGame() {
   renderMoveList();
   renderFeedback();
   updateRatingSummary();
-  saveGame();
+  saveGame().catch(() => {});
 }
 
+let saveQueue = Promise.resolve();
 function saveGame() {
+  const snapshot = {
+    game_id: state.gameId,
+    history: state.history.map(m => ({ from: m.from, to: m.to, san: m.san, color: m.color, promotion: m.promotion })),
+    view_index: state.viewIndex, level: state.level, orientation: state.orientation,
+  };
+  // Preserve the order of saves, including the terminal position before a new game.
+  saveQueue = saveQueue.catch(() => {}).then(async () => {
+    const response = await fetch('/api/game', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
+    if (!response.ok) throw new Error('Game save failed');
+  });
+  return saveQueue;
+}
+
+let recordingGames = false;
+async function flushCompletedGames() {
+  if (recordingGames) return;
+  recordingGames = true;
   try {
-    fetch('/api/game', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        history: state.history.map(m => ({ from: m.from, to: m.to, san: m.san, color: m.color, score: m.score, assessment: m.assessment, promotion: m.promotion })),
-        view_index: state.viewIndex,
-        level: state.level,
-        orientation: state.orientation,
-      }),
-    }).catch(() => {});
-  } catch {}
+    const pending = LS.get('pendingCompletedGames', []);
+    for (const game of pending) {
+      try {
+        const response = await fetch('/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(game) });
+        if (!response.ok) continue;
+        LS.set('pendingCompletedGames', LS.get('pendingCompletedGames', []).filter(item => item.id !== game.id));
+        if (state.gameId === game.id && state.game.isGameOver() && state.feedback) {
+          state.feedback.text = state.feedback.text.replace('Saving game to your ratings…', 'Game recorded in your ratings.');
+          renderFeedback();
+        }
+        updateRatingSummary();
+        if (location.hash.includes('ratings')) renderRatings();
+      } catch { /* Retry on the next interval or page load. */ }
+    }
+  } finally { recordingGames = false; }
+}
+
+function completeGame() {
+  const game = state.game;
+  if (!game.isGameOver()) return false;
+  const result = game.isCheckmate() ? (game.turn() === 'b' ? 'win' : 'loss') : 'draw';
+  const reason = game.isCheckmate() ? 'checkmate' : game.isStalemate() ? 'stalemate' : game.isThreefoldRepetition() ? 'threefold repetition' : game.isInsufficientMaterial() ? 'insufficient material' : 'the fifty-move rule';
+  const level = LEVELS[state.level];
+  const record = { id: state.gameId, result, opponent: `Stockfish (${level.name}; estimated ${level.rating})`, opponent_rating: level.rating, moves: state.history.length, fen: game.fen() };
+  const pending = LS.get('pendingCompletedGames', []);
+  if (!pending.some(item => item.id === record.id)) LS.set('pendingCompletedGames', [...pending, record]);
+  state.feedback = { verdict: result === 'win' ? 'good' : result === 'loss' ? 'bad' : 'ok', text: `${result === 'win' ? 'You won' : result === 'loss' ? 'Stockfish won' : 'Draw'} by ${reason}. Saving game to your ratings…` };
+  renderFeedback();
+  flushCompletedGames();
+  return true;
 }
 
 async function loadGame() {
@@ -308,6 +352,7 @@ async function loadGame() {
     const r = await fetch('/api/game').then(r => r.json());
     const saved = r.state;
     if (!saved || !saved.history || !saved.history.length) return;
+    state.gameId = /^[a-f0-9]{32}$/.test(saved.game_id || '') ? saved.game_id : newGameId();
     // Restore level and orientation
     if (saved.level) state.level = saved.level;
     if (saved.orientation) state.orientation = saved.orientation;
@@ -327,7 +372,8 @@ async function loadGame() {
     renderMoveList();
     renderFeedback();
     updateRatingSummary();
-    if (state.game.turn() === 'b' && !state.game.isGameOver()) engineReply();
+    if (state.game.isGameOver()) { saveGame().catch(() => {}); completeGame(); }
+    else if (state.game.turn() === 'b') engineReply();
   } catch {}
 }
 
@@ -337,7 +383,7 @@ function makeMove(from, to, promotion) {
   if (!move) return false;
 
   // apply to real history
-  const real = new Chess(state.game.fen());
+  const real = currentDisplayedGame();
   const newHistory = state.history.slice(0, state.viewIndex);
   const realMove = real.move({ from, to, promotion: promotion || 'q' });
   if (!realMove) return false;
@@ -349,7 +395,8 @@ function makeMove(from, to, promotion) {
   renderBoard();
   renderMoveList();
   renderFeedback();
-  saveGame();
+  saveGame().catch(() => {});
+  if (completeGame()) return true;
 
   // Fire feedback and engine reply in the background — the board stays responsive.
   analyzeAndFeedback(realMove, newHistory);
@@ -363,7 +410,7 @@ function analyzeAndFeedback(realMove, history) {
   const fenAfter = g.fen();
   engineCall(fenAfter, LEVELS[state.level].depth, (cp) => {
     // Stockfish reports from the side to move, which is now the opponent.
-    if (state.history[history.length - 1] !== realMove) return;
+    if (state.history[history.length - 1] !== realMove || state.game.isGameOver()) return;
     let text = 'Position evaluation unavailable.';
     if (cp !== null) {
       const playerCp = -cp;
@@ -421,11 +468,13 @@ function engineReply() {
     }
     if (!from) return;
 
-    const real = new Chess(state.game.fen());
+    // Reconstruct the live position, even if the player is browsing earlier moves.
+    const real = new Chess();
+    for (const move of state.history) real.move({ from: move.from, to: move.to, promotion: move.promotion });
     const realMove = real.move({ from, to, promotion: promotion || 'q' });
     if (!realMove) return;
 
-    const realHistory = state.history.slice(0, state.viewIndex);
+    const realHistory = state.history.slice();
     realHistory.push(realMove);
     state.history = realHistory;
     state.game = real;
@@ -434,7 +483,8 @@ function engineReply() {
     renderBoard();
     renderMoveList();
     renderFeedback();
-    saveGame();
+    saveGame().catch(() => {});
+    completeGame();
 
     // Keep the user's move feedback visible — the engine's reply is shown in the move list.
   });
@@ -458,7 +508,7 @@ function renderFeedback() {
   }
   const { verdict, text, score } = state.feedback;
   v.className = 'verdict ' + (verdict === 'good' ? 'good' : verdict === 'bad' ? 'bad' : 'ok');
-  v.textContent = 'Position';
+  v.textContent = state.game.isGameOver() ? 'Game over' : 'Position';
   t.textContent = score !== undefined ? `${text} (${score}/10)` : text;
 }
 
@@ -707,7 +757,8 @@ async function pollChat() {
 function initButtons() {
   $('#btn-new')?.addEventListener('click', () => { resetGame(); });
   $('#btn-undo')?.addEventListener('click', () => {
-    if (state.history.length) { state.history.pop(); if (state.history.length && state.history[state.history.length - 1].color === 'w') state.history.pop(); state.viewIndex = state.history.length; state.game = new Chess(currentFen()); state.feedback = null; selectedSquare = null; renderBoard(); renderMoveList(); renderFeedback(); saveGame(); }
+    if (state.game.isGameOver()) return; // A recorded game remains final; start a new one to play again.
+    if (state.history.length) { state.history.pop(); if (state.history.length && state.history[state.history.length - 1].color === 'w') state.history.pop(); state.viewIndex = state.history.length; state.game = currentDisplayedGame(); state.feedback = null; selectedSquare = null; renderBoard(); renderMoveList(); renderFeedback(); saveGame().catch(() => {}); }
   });
   $('#btn-back')?.addEventListener('click', () => {
     if (state.viewIndex > 0) { state.viewIndex--; renderBoard(); renderMoveList(); }
@@ -727,7 +778,7 @@ function initButtons() {
   $('#btn-next-puzzle')?.addEventListener('click', () => { state.puzzleIndex = (state.puzzleIndex + 1) % Math.max(1, puzzlesData.length); renderPuzzles(); });
   $('#btn-reset-puzzle')?.addEventListener('click', () => { state.puzzleSolved = false; renderPuzzles(); });
   $('#btn-save')?.addEventListener('click', () => {
-    saveGame();
+    saveGame().catch(() => {});
     const btn = $('#btn-save');
     if (btn) { btn.textContent = 'Saved ✓'; setTimeout(() => btn.textContent = 'Save game', 1500); }
   });

@@ -3,7 +3,7 @@
 
 Run: .venv/bin/python3 server.py  (set CHESS_HOST/CHESS_PORT to override)
 """
-import json, os, sqlite3, time, uuid
+import json, os, re, sqlite3, time, uuid
 import agent_chat
 import math
 from pathlib import Path
@@ -69,7 +69,7 @@ from glicko2 import Player as _GlickoPlayer
 def glicko2_update(mu, phi, sigma, opponent_mu, result):
     """Return (new_mu, new_phi, new_sigma) in 1500-scale. `result` is 1/0.5/0."""
     p = _GlickoPlayer(float(mu), float(phi), float(sigma))
-    p.update_player([float(opponent_mu)], [float(phi)], [float(result)])
+    p.update_player([float(opponent_mu)], [350.0], [float(result)])
     new_mu = p.rating
     new_phi = p.rd
     new_sigma = p.vol
@@ -133,26 +133,39 @@ def games():
     result = body.get('result')
     if result not in ('win', 'loss', 'draw'):
         return jsonify({'error': 'result must be win/loss/draw'}), 400
+    game_id = body.get('id')
+    if not isinstance(game_id, str) or not re.fullmatch(r'[a-f0-9]{32}', game_id):
+        return jsonify({'error': 'A valid game id is required'}), 400
+    try:
+        opp_mu = float(body.get('opponent_rating', 1500))
+        moves = int(body.get('moves', 0))
+        if not math.isfinite(opp_mu) or not 400 <= opp_mu <= 2400 or not 1 <= moves <= 10000:
+            raise ValueError()
+    except (ValueError, TypeError, OverflowError):
+        return jsonify({'error': 'Invalid opponent rating or move count'}), 400
     with db() as c:
+        # Serialize the duplicate check and rating update, even across concurrent retries.
+        c.execute('BEGIN IMMEDIATE')
+        existing = c.execute('SELECT result, fen FROM games WHERE id=?', (game_id,)).fetchone()
+        if existing:
+            if existing != (result, body.get('fen', '')):
+                return jsonify({'error': 'Game id already recorded with a different result'}), 409
+            return jsonify({'ok': True, 'id': game_id, 'rating': get_rating(c), 'duplicate': True})
         rating = get_rating(c)
         g2 = rating.get('glicko2', {'mu': 1500.0, 'phi': 350.0, 'sigma': 0.06})
-        opp_mu = float(body.get('opponent_rating', 1500))
         res = 1.0 if result == 'win' else (0.5 if result == 'draw' else 0.0)
         new_mu, new_phi, new_sigma = glicko2_update(g2['mu'], g2['phi'], g2['sigma'], opp_mu, res)
-        game_id = body.get('id') or uuid.uuid4().hex[:12]
         rating_before = g2['mu']
         rating['glicko2'] = {'mu': new_mu, 'phi': new_phi, 'sigma': new_sigma}
         rating['count'] = rating.get('count', 0) + 1
         history = rating.get('history', [])
-        history.append({'date': body.get('date') or time.strftime('%Y-%m-%d'), 'result': result,
-                        'mu_before': rating_before, 'mu_after': new_mu})
+        today = time.strftime('%Y-%m-%d')
+        history.append({'date': today, 'result': result, 'mu_before': rating_before, 'mu_after': new_mu})
         rating['history'] = history[-50:]
         save_doc(c, 'rating', rating)
-        c.execute(
-            'INSERT OR REPLACE INTO games (id, date, opponent, result, rating_after, rating_before, moves, fen) VALUES (?,?,?,?,?,?,?,?)',
-            (game_id, body.get('date') or time.strftime('%Y-%m-%d'), body.get('opponent', 'Stockfish'),
-             result, new_mu, rating_before, int(body.get('moves', 0)), body.get('fen', '')))
-        return jsonify({'ok': True, 'id': game_id, 'rating': rating})
+        c.execute('INSERT INTO games (id, date, opponent, result, rating_after, rating_before, moves, fen) VALUES (?,?,?,?,?,?,?,?)',
+                  (game_id, today, body.get('opponent', 'Stockfish'), result, new_mu, rating_before, moves, body.get('fen', '')))
+        return jsonify({'ok': True, 'id': game_id, 'rating': rating, 'duplicate': False})
 
 @app.route('/api/chat', methods=['POST'])
 def chat_post():
@@ -179,6 +192,7 @@ def chat_get():
 def game_save():
     body = request.get_json(silent=True) or {}
     state = {
+        'game_id': body.get('game_id'),
         'history': body.get('history', []),
         'view_index': body.get('view_index', 0),
         'level': body.get('level', 1),

@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Chess Trainer">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Chess Trainer</title>
-<link rel="stylesheet" href="/static/styles.css?v=13">
+<link rel="stylesheet" href="/static/styles.css?v=14">
 <script type="importmap">
 { "imports": { "chess.js": "/static/vendor/chess.js?v=2" } }
 </script>
@@ -91,6 +91,7 @@
     <!-- RATINGS PAGE -->
     <section id="page-ratings" class="page">
       <h1>Ratings</h1>
+      <p class="muted">Training estimate based on assumed Stockfish level ratings, not an official chess rating.</p>
       <div class="card" style="text-align:center">
         <div class="rating-ring" id="rating-ring"><div class="inner"><div class="num" id="rating-num">1500</div><div class="muted" style="font-size:.7rem">Glicko-2</div></div></div>
         <p class="muted" id="rating-detail" style="margin-top:10px">Loading…</p>
@@ -115,6 +116,6 @@
   </div>
 </aside>
 
-<script type="module" src="/static/app.js?v=13"></script>
+<script type="module" src="/static/app.js?v=14"></script>
 </body>
 </html>
