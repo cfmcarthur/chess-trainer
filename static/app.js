@@ -781,11 +781,33 @@ function initChat() {
   const send = $('#chat-send');
 
   send.addEventListener('click', () => sendChatMessage());
-  const panel = $('#chat-sidebar'), open = $('#open-chat'), close = $('#close-chat');
-  const setOpen = value => { panel.classList.toggle('is-open', value); open.setAttribute('aria-expanded', String(value)); if (value) { if (location.hash && location.hash !== '#/play') { location.hash = '#/play'; route(); } pollChat(); requestAnimationFrame(() => panel.scrollIntoView({behavior:'smooth', block:'nearest'})); } else open.focus(); };
-  open.addEventListener('click', () => setOpen(true));
-  close.addEventListener('click', () => setOpen(false));
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel.classList.contains('is-open')) setOpen(false); });
+  const panel = $('#chat-sidebar'), open = $('#open-chat'), toggle = $('#close-chat');
+  const messages = $('#chat-messages'), inputRow = $('#chat-input-row');
+  const mobile = window.matchMedia('(max-width: 767px)');
+  let expanded = LS.get('chessChatExpanded', true);
+  function renderChatState() {
+    const collapsed = mobile.matches && !expanded;
+    panel.classList.toggle('is-collapsed', collapsed);
+    messages.hidden = collapsed;
+    inputRow.hidden = collapsed;
+    open.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.textContent = collapsed ? 'Open' : 'Minimise';
+  }
+  function setOpen(value, scroll = false) {
+    expanded = value;
+    LS.set('chessChatExpanded', value);
+    renderChatState();
+    if (value) {
+      if (location.hash && location.hash !== '#/play') { location.hash = '#/play'; route(); }
+      pollChat();
+      if (scroll) requestAnimationFrame(() => panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    }
+  }
+  open.addEventListener('click', () => setOpen(true, true));
+  toggle.addEventListener('click', () => setOpen(!expanded));
+  mobile.addEventListener('change', renderChatState);
+  renderChatState();
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatMessage(); }
   });

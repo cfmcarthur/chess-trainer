@@ -229,3 +229,14 @@ h3 { font-size: 1rem; margin: 16px 0 6px; color: var(--muted); text-transform: u
 @keyframes demo-pulse { from { background-color: #36d3f0; } to { background-color: #5ae5c4; } }
 @media (prefers-reduced-motion: reduce) { .board-2d .sq.demo-to { animation: none; } }
 .chat-move { margin: 5px 5px 0 0; padding: 6px 9px; border: 1px solid #36d3f0; border-radius: 8px; background: transparent; color: #a5f3fc; cursor: pointer; }
+
+/* Compact mobile chat can be reopened from its header or the Chat button. */
+@media (max-width: 767px) {
+  .chat-sidebar.is-collapsed { height: auto; }
+  .chat-sidebar.is-collapsed .chat-sidebar-header { border-bottom: 0; min-height: 56px; }
+  .chat-sidebar.is-collapsed .chat-sidebar-header p { display: none; }
+  .chat-sidebar-header { padding-right: 96px; }
+  .chat-sidebar-header h2 { margin-top: 5px; }
+  .chat-close { display: block; width: auto; min-width: 72px; height: 40px; padding: 0 10px; font-size: .78rem; font-weight: 700; }
+}
+.chat-sidebar [hidden] { display: none !important; }
