@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, ">
 <meta name="theme-color" content="#0f1419">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Chess Trainer">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Chess Trainer</title>
-<link rel="stylesheet" href="/static/styles.css?v=12">
+<link rel="stylesheet" href="/static/styles.css?v=13">
 <script type="importmap">
 { "imports": { "chess.js": "/static/vendor/chess.js?v=2" } }
 </script>
@@ -18,11 +18,12 @@
 <div class="app">
   <header class="topbar">
     <div class="brand"><span class="dot"></span>Chess Trainer</div>
-    <nav class="nav">
+    <nav class="nav" aria-label="Main navigation">
       <a href="#/play" data-route="play">Play</a>
       <a href="#/puzzles" data-route="puzzles">Puzzles</a>
       <a href="#/learn" data-route="learn">Learn</a>
       <a href="#/ratings" data-route="ratings">Ratings</a>
+      <button class="mobile-chat-link" id="open-chat" type="button" aria-controls="chat-sidebar" aria-expanded="false">Chat</button>
     </nav>
   </header>
 
@@ -33,10 +34,10 @@
         <div>
           <div class="board-wrap">
             <div id="board-2d" class="board-2d"></div>
-            <div id="feedback" class="feedback">
+          </div>
+          <div id="feedback" class="feedback">
               <div class="verdict ok" id="verdict">Move</div>
               <div id="feedback-text">Your turn. Make a move.</div>
-            </div>
           </div>
           <div class="btn-row" style="margin-top:10px">
             <button class="btn small secondary" id="btn-flip">Flip board</button>
@@ -72,7 +73,7 @@
     <!-- PUZZLES PAGE -->
     <section id="page-puzzles" class="page">
       <h1>Puzzles</h1>
-      <p class="muted">Find the best move. Solutions are verified by Stockfish.</p>
+      <p class="muted">Find the best move. Find the move given in the solution.</p>
       <div class="puzzle-card" id="puzzle-container"></div>
       <div class="btn-row" style="margin-top:12px">
         <button class="btn" id="btn-next-puzzle">Next puzzle</button>
@@ -104,15 +105,16 @@
 <aside class="chat-sidebar" id="chat-sidebar">
   <div class="chat-sidebar-header">
     <h2>Chat with Hermes</h2>
+    <button class="chat-close" id="close-chat" type="button" aria-label="Close chat">✕</button>
     <p class="muted">Ask about moves, strategies, openings.</p>
   </div>
   <div class="chat-sidebar-messages" id="chat-messages"></div>
   <div class="chat-sidebar-input-row">
-    <textarea class="chat-input" id="chat-input" placeholder="Ask about a move…" rows="1"></textarea>
+    <textarea class="chat-input" id="chat-input" aria-label="Message Hermes" maxlength="4000" placeholder="Ask about a move…" rows="1"></textarea>
     <button class="btn" id="chat-send">Send</button>
   </div>
 </aside>
 
-<script type="module" src="/static/app.js?v=12"></script>
+<script type="module" src="/static/app.js?v=13"></script>
 </body>
 </html>

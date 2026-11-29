@@ -196,3 +196,25 @@ h3 { font-size: 1rem; margin: 16px 0 6px; color: var(--muted); text-transform: u
   .chat-sidebar { display: flex; position: relative; width: 100%; height: 360px; }
 }
 .chat-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Mobile: keep the board and controls readable and open chat without scrolling away. */
+.mobile-chat-link, .chat-close { display: none; }
+@media (max-width: 767px) {
+  .app { min-height: 0; padding: 10px 14px calc(24px + var(--safe-b)); }
+  header.topbar { display: block; }
+  .brand { margin-bottom: 8px; font-size: 1rem; }
+  .nav { display: flex; gap: 4px; width: 100%; }
+  .nav a, .mobile-chat-link { flex: 1; justify-content: center; min-width: 0; padding: 8px 3px; font-size: .76rem; min-height: 44px; }
+  .mobile-chat-link { display: inline-flex; align-items: center; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 10px; font-weight: 700; }
+  .layout-split { display: block; }
+  .board-wrap { width: 100%; }
+  .board-2d .sq { font-size: clamp(1.4rem, 9vw, 2.8rem); }
+  .btn.small { min-height: 44px; font-size: .8rem; }
+  .chat-sidebar { display: none; position: fixed; inset: auto 0 0; width: 100%; height: min(76dvh, 640px); border: 1px solid var(--line); border-radius: 18px 18px 0 0; box-shadow: 0 0 0 100vmax rgba(0,0,0,.6); }
+  .chat-sidebar.is-open { display: flex; }
+  .chat-sidebar-header { position: relative; padding-right: 55px; }
+  .chat-close { display: block; position: absolute; right: 12px; top: 8px; border: 0; border-radius: 10px; width: 44px; height: 44px; background: var(--panel-2); color: var(--text); font-size: 1.1rem; }
+  .chat-input { font-size: 16px; }
+}
+
+#difficulty-row button.active { border-color: var(--accent); color: var(--accent); background: rgba(240,180,41,.1); }

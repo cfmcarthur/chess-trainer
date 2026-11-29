@@ -46,7 +46,7 @@ function route() {
   if (page === 'ratings') renderRatings();
 }
 window.addEventListener('hashchange', route);
-window.addEventListener('load', () => { route(); initBoard(); resetGame(); initEngine(); initChat(); initPuzzlesData(); });
+window.addEventListener('load', async () => { initBoard(); initEngine(); initChat(); await Promise.all([loadGame(), initPuzzlesData()]); route(); updateRatingSummary(); });
 
 // ---------- 2D board ----------
 const GLYPHS_WHITE = { p:'♙', r:'♖', n:'♘', b:'♗', q:'♕', k:'♔' };
@@ -151,13 +151,14 @@ function handleSquareClick(file, rank) {
     selectedSquare = null; renderBoard(); return;
   }
 
-  if (cell && cell.color === g.turn()) {
+  if (cell && cell.color === 'w' && g.turn() === 'w' && state.viewIndex === state.history.length) {
     selectedSquare = { file, rank };
     renderBoard();
   }
 }
 
 function attemptMove(from, to) {
+  if (state.viewIndex !== state.history.length || state.game.turn() !== 'w') return false;
   const g = new Chess(currentFen());
   const moves = g.moves({ verbose: true });
   const match = moves.find(m => m.from === from && m.to === to);
@@ -197,7 +198,7 @@ function handleEngineOutput(line) {
     const mCp = line.match(/score cp (-?\d+)/);
     const mMate = line.match(/score mate (-?\d+)/);
     const mMulti = line.match(/multipv (\d+)/);
-    if (mMulti && mMulti[1] === '1') {
+    if (!mMulti || mMulti[1] === '1') {
       let cp = null;
       if (mCp) cp = parseInt(mCp[1], 10);
       else if (mMate) cp = mMate[1].startsWith('-') ? -100000 : 100000;
@@ -279,6 +280,7 @@ function resetGame() {
   state.history = [];
   state.viewIndex = 0;
   state.feedback = null;
+  selectedSquare = null;
   renderBoard();
   renderMoveList();
   renderFeedback();
@@ -318,12 +320,14 @@ async function loadGame() {
     }
     state.game = g;
     state.history = restored;
-    state.viewIndex = Math.min(saved.view_index || restored.length, restored.length);
+    state.viewIndex = Math.max(0, Math.min(saved.view_index ?? restored.length, restored.length));
     state.feedback = null;
+    $$('#difficulty-row button').forEach(button => button.classList.toggle('active', Number(button.dataset.level) === state.level));
     renderBoard();
     renderMoveList();
     renderFeedback();
     updateRatingSummary();
+    if (state.game.turn() === 'b' && !state.game.isGameOver()) engineReply();
   } catch {}
 }
 
@@ -355,59 +359,25 @@ function makeMove(from, to, promotion) {
 
 function analyzeAndFeedback(realMove, history) {
   const g = new Chess();
-  for (let i = 0; i < history.length; i++) g.move({ from: history[i].from, to: history[i].to, promotion: history[i].promotion });
-
+  for (const move of history) g.move({ from: move.from, to: move.to, promotion: move.promotion });
   const fenAfter = g.fen();
-  const depth = LEVELS[state.level].depth;
-  const userColor = realMove.color;
-
-  engineCall(fenAfter, depth, (cp, best) => {
-    // Don't update feedback if the game has moved on
-    if (state.viewIndex !== history.length) return;
-
-    let verdict = 'ok', text = '', score = 5, assessment = '';
+  engineCall(fenAfter, LEVELS[state.level].depth, (cp) => {
+    // Stockfish reports from the side to move, which is now the opponent.
+    if (state.history[history.length - 1] !== realMove) return;
+    let text = 'Position evaluation unavailable.';
     if (cp !== null) {
-      // cp is white's perspective; convert to user's perspective
-      const userCp = userColor === 'w' ? cp : -cp;
-      if (userCp > 100) {
-        verdict = 'good'; score = 9;
-        text = `Strong move — your position improved by about ${Math.round(userCp / 100)} pawns.`;
-        assessment = `Score 9/10: your move left the position roughly ${Math.round(userCp / 100)} pawns better for you. That's a strong, confident move.`;
-      } else if (userCp > 0) {
-        verdict = 'ok'; score = 7;
-        text = `Reasonable move — slightly better (${Math.round(userCp / 100)} pawns).`;
-        assessment = `Score 7/10: your move kept a slight edge (~${Math.round(userCp / 100)} pawns). Solid but not exceptional.`;
-      } else if (userCp > -100) {
-        verdict = 'ok'; score = 5;
-        text = `A little weak — roughly ${Math.round(-userCp / 100)} pawns worse.`;
-        assessment = `Score 5/10: your move gave up about ${Math.round(-userCp / 100)} pawns of advantage. Playable but suboptimal.`;
-      } else if (userCp > -200) {
-        verdict = 'bad'; score = 3;
-        text = `A mistake — about ${Math.round(-userCp / 100)} pawns worse than best.`;
-        assessment = `Score 3/10: your move was about ${Math.round(-userCp / 100)} pawns worse than best. That's a clear inaccuracy.`;
-      } else {
-        verdict = 'bad'; score = 1;
-        text = `A mistake — about ${Math.round(-userCp / 100)} pawns worse than best.`;
-        assessment = `Score 1/10: your move was about ${Math.round(-userCp / 100)} pawns worse than best. That's a serious error.`;
-      }
-    } else {
-      verdict = 'ok'; score = 5; text = 'The engine did not return a clean evaluation.';
-      assessment = 'Score 5/10: no evaluation available. Try asking the chat box for a deeper assessment.';
+      const playerCp = -cp;
+      text = Math.abs(playerCp) >= 99000 ? (playerCp > 0 ? 'The engine sees a forced mate for you.' : 'The engine sees a forced mate for your opponent.') :
+        (playerCp === 0 ? `Position after ${realMove.san}: approximately equal.` : `Position after ${realMove.san}: ${Math.abs(playerCp / 100).toFixed(1)} pawns ${playerCp > 0 ? 'in your favour' : 'in your opponent’s favour'}.`);
     }
-
-    // Store score and assessment on the move object
-    const moveObj = history[history.length - 1];
-    if (moveObj) { moveObj.score = score; moveObj.assessment = assessment; }
-
-    state.feedback = { verdict, text, best: best || null, score, assessment };
-    renderFeedback();
-    renderMoveList();
+    state.feedback = { verdict: 'ok', text };
+    if (state.viewIndex >= history.length) renderFeedback();
   });
 }
 
 function engineReply() {
   // Only engine plays if it's engine's turn
-  if (state.game.turn() !== (state.orientation === 'w' ? 'b' : 'w')) return;
+  if (state.game.turn() !== 'b') return;
   if (state.game.isGameOver()) return;
 
   const fenAtCall = state.game.fen();
@@ -422,8 +392,8 @@ function engineReply() {
     window.__engineReplyHistoryLenAtCall = historyLenAtCall;
     window.__engineReplyTurn = state.game.turn();
     // Bail if the game has moved on since this call was made
-    if (state.history.length !== historyLenAtCall) return;
-    if (state.game.turn() !== (state.orientation === 'w' ? 'b' : 'w')) return;
+    if (state.history.length !== historyLenAtCall || state.game.fen() !== fenAtCall) return;
+    if (state.game.turn() !== 'b') return;
     if (state.game.isGameOver()) return;
 
     const g = new Chess(fenAtCall);
@@ -488,7 +458,7 @@ function renderFeedback() {
   }
   const { verdict, text, score } = state.feedback;
   v.className = 'verdict ' + (verdict === 'good' ? 'good' : verdict === 'bad' ? 'bad' : 'ok');
-  v.textContent = verdict === 'good' ? 'Good move' : verdict === 'bad' ? 'Mistake' : 'Ok';
+  v.textContent = 'Position';
   t.textContent = score !== undefined ? `${text} (${score}/10)` : text;
 }
 
@@ -502,68 +472,26 @@ function renderMoveList() {
     const num = Math.floor(i / 2) + 1;
     const side = i % 2 === 0 ? '1.' : '...';
     const active = i < state.viewIndex ? (i === state.viewIndex - 1 ? ' active' : '') : ' future';
-    const userColor = state.orientation === 'w' ? 'w' : 'b';
+    const userColor = 'w';
     const isHuman = mv.color === userColor;
-    const score = mv.score;
+    const score = undefined; // Earlier scores compared positions, not move quality.
     const scoreHtml = (isHuman && score !== undefined && score !== null)
       ? `<span class="score-badge score-${score >= 7 ? 'good' : score >= 4 ? 'ok' : 'bad'}" data-index="${i}">${score}/10</span>`
       : '';
     const fromTo = (!isHuman && mv.from && mv.to) ? `<span class="move-arrow">${mv.from}→${mv.to}</span>` : '';
     html += `<div class="mv${active}" data-index="${i}"><span>${num}${i % 2 === 1 ? '...' : '.'} </span><span>${mv.san}</span>${fromTo}${scoreHtml}</div>`;
-    // Show assessment if this move is the selected/active one and has assessment
-    if (isHuman && mv.assessment && i === state.viewIndex - 1) {
-      html += `<div class="mv-assessment" data-index="${i}">${mv.assessment}</div>`;
-    }
+
   }
   el.innerHTML = html;
   el.scrollTop = 0;
   el.querySelectorAll('.mv').forEach(row => {
     row.addEventListener('click', () => {
       const idx = parseInt(row.dataset.index, 10);
-      // Toggle assessment visibility
-      const existing = el.querySelector(`.mv-assessment[data-index="${idx}"]`);
-      if (existing) {
-        existing.remove();
-        return;
-      }
-      const mv = state.history[idx];
-      if (mv && mv.assessment) {
-        const userColor = state.orientation === 'w' ? 'w' : 'b';
-        if (mv.color === userColor) {
-          const assessment = document.createElement('div');
-          assessment.className = 'mv-assessment';
-          assessment.dataset.index = idx;
-          assessment.textContent = mv.assessment;
-          row.insertAdjacentElement('afterend', assessment);
-        }
-      }
       state.viewIndex = idx + 1;
       renderBoard(); renderMoveList();
     });
   });
-  // Score badge click also toggles assessment
-  el.querySelectorAll('.score-badge').forEach(badge => {
-    badge.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const idx = parseInt(badge.dataset.index, 10);
-      const existing = el.querySelector(`.mv-assessment[data-index="${idx}"]`);
-      if (existing) {
-        existing.remove();
-        return;
-      }
-      const mv = state.history[idx];
-      if (mv && mv.assessment) {
-        const row = el.querySelector(`.mv[data-index="${idx}"]`);
-        if (row) {
-          const assessment = document.createElement('div');
-          assessment.className = 'mv-assessment';
-          assessment.dataset.index = idx;
-          assessment.textContent = mv.assessment;
-          row.insertAdjacentElement('afterend', assessment);
-        }
-      }
-    });
-  });
+
 }
 
 function renderRatingSummary() { updateRatingSummary(); }
@@ -605,7 +533,7 @@ function renderPuzzles() {
       const light = (r + c) % 2 === 0;
       const piece = cell ? cell.type.toUpperCase() : '';
       const color = cell ? cell.color : '';
-      html += `<div class="square ${light ? 'light' : 'dark'}" data-r="${r}" data-c="${c}">${cell ? piece : ''}</div>`;
+      html += `<div class="square ${light ? 'light' : 'dark'}" data-r="${r}" data-c="${c}">${cell ? (color === 'w' ? GLYPHS_WHITE[cell.type] : GLYPHS_BLACK[cell.type]) : ''}</div>`;
     }
   }
   html += `</div>`;
@@ -628,8 +556,7 @@ function renderPuzzles() {
         const moves = g2.moves({ verbose: true });
         const m = moves.find(mv => mv.from === fromSq && mv.to === toSq);
         if (m) {
-          const isMate = m.san.includes('#') || m.san.includes('+');
-          const isCorrect = (puzzle.solution && m.san === puzzle.solution) || isMate;
+          const isCorrect = puzzle.solution && m.san === puzzle.solution;
           if (isCorrect) {
             sq.classList.add('hl');
             el.querySelector('.square')?.classList.remove('hl-bad');
@@ -713,6 +640,11 @@ function initChat() {
   const send = $('#chat-send');
 
   send.addEventListener('click', () => sendChatMessage());
+  const panel = $('#chat-sidebar'), open = $('#open-chat'), close = $('#close-chat');
+  const setOpen = value => { panel.classList.toggle('is-open', value); open.setAttribute('aria-expanded', String(value)); if (value) { pollChat(); input.focus(); } else open.focus(); };
+  open.addEventListener('click', () => setOpen(true));
+  close.addEventListener('click', () => setOpen(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel.classList.contains('is-open')) setOpen(false); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatMessage(); }
   });
@@ -733,7 +665,7 @@ async function sendChatMessage() {
   const context = [
     'Current FEN: ' + currentFen(),
     'Difficulty: ' + (LEVELS[state.level] ? LEVELS[state.level].name : '?'),
-    'Moves so far: ' + state.history.slice(-12).map(m => m.san || m.lan || m.text || '').join(' '),
+    'Moves so far: ' + state.history.slice(0, state.viewIndex).slice(-12).map(m => m.san || m.lan || m.text || '').join(' '),
   ].join('\n');
   try {
     const response = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text, id, context }) });
@@ -775,7 +707,7 @@ async function pollChat() {
 function initButtons() {
   $('#btn-new')?.addEventListener('click', () => { resetGame(); });
   $('#btn-undo')?.addEventListener('click', () => {
-    if (state.history.length) { state.history.pop(); state.viewIndex = state.history.length; state.game = new Chess(currentFen()); renderBoard(); renderMoveList(); }
+    if (state.history.length) { state.history.pop(); if (state.history.length && state.history[state.history.length - 1].color === 'w') state.history.pop(); state.viewIndex = state.history.length; state.game = new Chess(currentFen()); state.feedback = null; selectedSquare = null; renderBoard(); renderMoveList(); renderFeedback(); saveGame(); }
   });
   $('#btn-back')?.addEventListener('click', () => {
     if (state.viewIndex > 0) { state.viewIndex--; renderBoard(); renderMoveList(); }
@@ -803,6 +735,3 @@ function initButtons() {
 }
 
 initButtons();
-
-// Load saved game state on startup
-loadGame();
