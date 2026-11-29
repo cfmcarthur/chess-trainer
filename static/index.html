@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Chess Trainer">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Chess Trainer</title>
-<link rel="stylesheet" href="/static/styles.css?v=18">
+<link rel="stylesheet" href="/static/styles.css?v=19">
 <script type="importmap">
 { "imports": { "chess.js": "/static/vendor/chess.js?v=2" } }
 </script>
@@ -74,6 +74,7 @@
         <div>
           <div class="card">
             <h3>Moves</h3>
+            <p class="muted" style="font-size:.75rem;line-height:1.4">10 = Stockfish’s top choice; 9 = a close alternative. Scores are estimates at the analysis depth.</p>
             <div class="move-list" id="move-list"><div class="muted" style="padding:8px 0">No moves yet.</div></div>
           </div>
           <div class="card" style="margin-top:10px">
@@ -117,6 +118,6 @@
 </div>
 
 
-<script type="module" src="/static/app.js?v=18"></script>
+<script type="module" src="/static/app.js?v=19"></script>
 </body>
 </html>
