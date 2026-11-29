@@ -55,7 +55,8 @@ window.addEventListener('hashchange', route);
 window.addEventListener('load', async () => { initBoard(); initEngine(); initChat(); await Promise.all([loadGame(), initPuzzlesData()]); route(); updateRatingSummary(); flushCompletedGames(); setInterval(flushCompletedGames, 10000); });
 
 // ---------- 2D board ----------
-const GLYPHS_WHITE = { p:'♙', r:'♖', n:'♘', b:'♗', q:'♕', k:'♔' };
+// Filled chess glyphs remain legible when recoloured for the white side.
+const GLYPHS_WHITE = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 const GLYPHS_BLACK = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 let selectedSquare = null;
 let demoMove = null;
@@ -678,7 +679,7 @@ function renderPuzzles() {
       const light = (r + c) % 2 === 0;
       const piece = cell ? cell.type.toUpperCase() : '';
       const color = cell ? cell.color : '';
-      html += `<div class="square ${light ? 'light' : 'dark'}" data-r="${r}" data-c="${c}">${cell ? (color === 'w' ? GLYPHS_WHITE[cell.type] : GLYPHS_BLACK[cell.type]) : ''}</div>`;
+      html += `<div class="square ${light ? 'light' : 'dark'}" data-r="${r}" data-c="${c}">${cell ? `<span class="glyph ${color === 'w' ? 'white' : 'black'}">${color === 'w' ? GLYPHS_WHITE[cell.type] : GLYPHS_BLACK[cell.type]}</span>` : ''}</div>`;
     }
   }
   html += `</div>`;
